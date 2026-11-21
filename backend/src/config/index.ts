@@ -24,4 +24,10 @@ export const logger = pino({
     "token",
   ],
 });
+export const onVercel = process.env.VERCEL === "1";
 export const origins = env.CORS_ORIGINS.split(",").map((x) => x.trim());
+if (onVercel) {
+  if (process.env.VERCEL_URL) origins.push(`https://${process.env.VERCEL_URL}`);
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL)
+    origins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+}

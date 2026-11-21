@@ -19,7 +19,7 @@
     "effect": "$effect"
   },
   "engines": {
-    "node": ">=26 <27"
+    "node": "24.x || 26.x"
   },
   "devDependencies": {
     "uuid": "11.1.1",

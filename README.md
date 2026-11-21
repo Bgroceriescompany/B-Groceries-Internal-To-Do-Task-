@@ -1,4 +1,5 @@
 <<<<<<< HEAD
+
 # B’GROCERIES Performance & Accountability
 
 A React.js + TypeScript frontend connected to an Express.js REST API, PostgreSQL, Prisma and Redis. All dashboard figures come from stored task records. The only bootstrap data is the Operations department and an administrator; business records start empty.
@@ -32,7 +33,7 @@ docker compose down
 Use a fresh Supabase project for a new installation. Express connects to Supabase over PostgreSQL, and Prisma creates its tables in the dedicated `bgroceries` schema. Redis, authentication, and attachment storage continue to run through this application. The schema should stay outside the Supabase Data API's exposed schemas. See the [Supabase Prisma setup guide](https://supabase.com/docs/guides/database/prisma).
 
 1. In the Supabase project dashboard, select **Connect → Session pooler**. Use the PostgreSQL URL on port 5432. The session pooler supports IPv4, including hosts that cannot reach the direct IPv6 endpoint. See [Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres).
-2. In the root `.env`, set `SUPABASE_DATABASE_URL` to the URL, replacing the password placeholder with the database password. URL-encode special characters in the password. Set `sslmode=verify-full` and `schema=bgroceries` in the query string. An example with placeholders follows:
+2. Run `.\ops\configure-supabase.ps1` in PowerShell. Paste the URL with its password placeholder intact, then enter your database password at the masked prompt. The script saves the connection in the root `.env`. For manual setup, URL-encode the password and save the entry in this format:
 
    ```dotenv
    SUPABASE_DATABASE_URL="postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=verify-full&schema=bgroceries"
@@ -50,6 +51,26 @@ Use a fresh Supabase project for a new installation. Express connects to Supabas
    The migrate service applies Prisma migrations and seeds the Operations department and administrator. That service should exit with code 0. Open [the local app](http://localhost:8080/) and sign in with `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`.
 
 This setup starts with fresh application records. Previous accounts, tasks, and approvals stay in the local PostgreSQL volume. To return to those records, run `docker compose up -d` without the Supabase override. The override leaves the local backup service out of the Supabase configuration. Database backups are managed through the Supabase project, while uploaded files remain in the Docker uploads volume and need a separate backup.
+
+## Use Neon PostgreSQL
+
+1. Open your Neon project and select **Connect**. Pick the branch, database, and owner role you want for the app, then turn off **Connection pooling** to copy the direct PostgreSQL URL.
+2. Save the full URL as `NEON_DATABASE_URL` in the root `.env`. Set `sslmode=verify-full`, add `schema=bgroceries`, and keep any other query parameters Neon provides. Keep this URL on the backend host.
+
+   ```dotenv
+   NEON_DATABASE_URL="postgresql://ROLE:PASSWORD@ep-EXAMPLE.REGION.aws.neon.tech/neondb?sslmode=verify-full&channel_binding=require&schema=bgroceries"
+   ```
+
+3. Verify the connection and start the stack.
+
+   ```powershell
+   docker compose -f compose.yaml -f compose.neon.yaml run --build --rm --no-deps migrate node scripts/check-neon.mjs
+   docker compose -f compose.yaml -f compose.neon.yaml up -d --build
+   ```
+
+   The migration container checks the Neon connection, applies Prisma migrations, and seeds the initial administrator and Operations department. Sign in using `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`.
+
+This setup starts with a new application schema in Neon. Existing Supabase data stays in Supabase. To point the app back there, start the stack with `compose.supabase.yaml` in place of `compose.neon.yaml`. The Neon override uses managed database backups and keeps attachments in the existing Docker volume.
 
 ## Frontend and backend
 
@@ -180,6 +201,29 @@ docker compose --profile production up -d --build
 
 Caddy obtains and renews HTTPS certificates on ports 80/443 and proxies to Nginx. PostgreSQL, Redis and the API are reachable only on the Compose network; the development frontend port is bound to loopback. Back up `.env` through your secret-management process. The production HTTPS path requires a real domain and has not been verified against public DNS in this workspace.
 
+## Deploy the frontend and Express API on Vercel
+
+Import the GitHub repository into one Vercel project. Keep **Root Directory** at the repository root and use the install, build, and output settings from `vercel.json`. The root package declares the supported Node versions. Vercel serves the React frontend and the Express API at `/api` on the same HTTPS domain.
+
+Use the company's Vercel team for this internal app. Vercel Hobby is for personal, non-commercial use and does not support importing Git organization repositories. See [Vercel plan limits](https://vercel.com/docs/limits) and the [Hobby plan terms](https://vercel.com/docs/plans/hobby).
+
+Add these variables in **Vercel → Settings → Environment Variables** for **Production** before deploying:
+
+| Variable        | Value                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`  | The direct Neon URL from local `NEON_DATABASE_URL`, including `sslmode=verify-full` and `schema=bgroceries`                                      |
+| `JWT_SECRET`    | A random server-only value of at least 32 characters                                                                                             |
+| `SEED_EMAIL`    | The email of the initial administrator. Use the current administrator's email if you are reusing the same Neon database.                         |
+| `SEED_PASSWORD` | The initial administrator password, at least 12 characters. Seeding preserves existing passwords.                                                |
+| `CRON_SECRET`   | An independent random server-only value of at least 16 characters                                                                                |
+| `CORS_ORIGINS`  | Add your exact HTTPS custom domain if you use one. Vercel's generated production and deployment URLs are read from system environment variables. |
+
+Keep **Automatically expose System Environment Variables** enabled. Remove any old `VITE_BACKEND_ORIGIN` project setting from the earlier split deployment. Use separate database credentials for any preview environment and apply migrations to that database before testing the API there. Production Git pushes build both workspaces, apply pending Prisma migrations, seed the initial administrator, and deploy the app. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
+
+After the first deploy, open the deployment URL. Sign in, reload to check session refresh, open Tasks, and try an attachment upload and download. Attachments uploaded on Vercel persist in Neon. The upload limit is 4 MB per file on Vercel. Files saved to the original Docker volume require a separate transfer to be available on Vercel.
+
+The Vercel frontend polls for notifications about every 15 seconds while open. A daily Vercel Cron job runs due-date reminders, recurring-task creation, and optional SMTP delivery at 00:00 UTC. Stop the local Docker worker if it is using the same production database so it does not run the same maintenance jobs alongside Vercel. See [Vercel Cron Jobs](https://vercel.com/docs/cron-jobs) and [Vercel Functions limits](https://vercel.com/docs/functions/limitations).
+
 ## Backup and recovery
 
 The backup service writes a PostgreSQL custom-format dump and a matching attachment archive to ignored `backups/` at startup and every 24 hours, retaining 14 days. The Redis queue uses append-only persistence; recurring schedulers are registered idempotently when the worker starts. Copy backups off the host and monitor backup logs. Local copies alone do not protect against host loss.
@@ -210,6 +254,8 @@ For the running Docker stack, `npm run test:docker` creates a separate `bgroceri
 - API and database health checks passed. BullMQ completed maintenance jobs with no failed jobs at verification.
 - A fresh database dump was restored into the separate `bgroceries_recovery_check_20261121` database and the bootstrap administrator record verified. The running application database was not replaced.
 - Browser checks verified sign-in, authenticated task forms and Khmer/English switching.
-=======
+  \=======
+
 # B-Groceries-Internal-To-Do-Task-
->>>>>>> 759f72a5c612cfa257f70d79e7a93d802224dcfc
+
+> > > > > > > 759f72a5c612cfa257f70d79e7a93d802224dcfc

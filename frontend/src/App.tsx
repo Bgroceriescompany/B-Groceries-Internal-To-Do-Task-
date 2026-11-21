@@ -789,8 +789,13 @@ function Workspace() {
     setStatus("");
   };
   useEffect(() => {
-    if (!token || !can("notifications")) return;
-    const socket = io({ auth: { token } });
+    if (
+      import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ||
+      !token ||
+      !can("notifications")
+    )
+      return;
+    const socket = io(import.meta.env.VITE_BACKEND_ORIGIN, { auth: { token } });
     socket.on("notification", (notice: { message?: string }) => {
       client.invalidateQueries();
       setToast(notice.message || t("notification"));
@@ -868,7 +873,8 @@ function Workspace() {
           params: { limit: 20, page: view === "notifications" ? page : 1 },
         })
       ).data,
-    refetchInterval: 30000,
+    refetchInterval:
+      import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ? 15000 : 30000,
   });
   const audit = useQuery<any>({
     queryKey: ["audit", page],
@@ -2253,7 +2259,10 @@ function Workspace() {
                 <label className="upload-label">
                   <Paperclip size={17} />
                   {t("upload")}
-                  <small>PDF, PNG, JPEG · 10 MB</small>
+                  <small>
+                    PDF, PNG, JPEG ·{" "}
+                    {import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ? 4 : 10} MB
+                  </small>
                   <input
                     type="file"
                     accept="application/pdf,image/png,image/jpeg"

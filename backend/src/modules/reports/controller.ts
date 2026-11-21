@@ -1,6 +1,6 @@
 import { reportData } from "./data.js";
 import { ensure } from "../../utils/errors.js";
-import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import type { RequestHandler } from "express";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
@@ -67,7 +67,21 @@ export const exportReport: RequestHandler = async (req, res) => {
     res.type("application/pdf");
     const pdf = new PDFDocument({ margin: 40 });
     pdf.pipe(res);
-    pdf.font(path.resolve("assets/NotoSansKhmer-Regular.ttf"));
+    const builtFont = new URL(
+      "../../../../assets/NotoSansKhmer-Regular.ttf",
+      import.meta.url,
+    );
+    pdf.font(
+      req.app.locals.reportFont ??
+        (existsSync(builtFont)
+          ? readFileSync(builtFont)
+          : readFileSync(
+              new URL(
+                "../../../assets/NotoSansKhmer-Regular.ttf",
+                import.meta.url,
+              ),
+            )),
+    );
     pdf.fontSize(20).text("B’GROCERIES | " + source);
     pdf
       .fontSize(10)

@@ -8,6 +8,8 @@ import swaggerUi from "swagger-ui-express";
 import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
 import { db, logger, origins } from "./config/index.js";
+import { runScheduledMaintenance } from "./jobs/vercel-maintenance.js";
+import { attachmentLimitMb } from "./modules/tasks/uploads.js";
 import { router } from "./routes/index.js";
 import { HttpError } from "./utils/errors.js";
 import { openapi } from "./modules/reports/openapi.js";
@@ -42,7 +44,15 @@ app.get("/health", async (req, res) => {
 });
 app.get("/api/openapi.json", (req, res) => res.json(openapi));
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(openapi));
-app.use("/api", router);
+app.get("/api/maintenance", runScheduledMaintenance);
+app.use(
+  "/api",
+  (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  },
+  router,
+);
 app.use((req, res) => res.status(404).json({ message: "Not found" }));
 app.use(((err: any, req: any, res: any, next: any) => {
   if (res.headersSent) return next(err);
@@ -63,7 +73,9 @@ app.use(((err: any, req: any, res: any, next: any) => {
       return res.status(404).json({ message: "Record not found" });
   }
   if (err.code === "LIMIT_FILE_SIZE")
-    return res.status(413).json({ message: "File exceeds 10 MB" });
+    return res
+      .status(413)
+      .json({ message: `File exceeds ${attachmentLimitMb} MB` });
   if (err.type === "entity.parse.failed")
     return res.status(400).json({ message: "Invalid JSON" });
   logger.error({ err }, "Request failed");

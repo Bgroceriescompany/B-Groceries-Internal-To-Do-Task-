@@ -411,9 +411,13 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       ).status,
     ).toBe(200);
     const file = await db.attachment.findUnique({ where: { id: r.body.id } });
-    await (
-      await import("node:fs/promises")
-    ).unlink((await import("node:path")).resolve("uploads", file.path));
+    if (process.env.VERCEL === "1") {
+      expect(Buffer.from(file.contents).toString()).toBe("%PDF-1.4\n%%EOF");
+    } else {
+      await (
+        await import("node:fs/promises")
+      ).unlink((await import("node:path")).resolve("uploads", file.path));
+    }
   });
   it("rotates refresh tokens and revokes reused families", async () => {
     const signed = await request(app)

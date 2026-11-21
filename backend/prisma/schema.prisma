@@ -113,6 +113,7 @@ model Attachment {
  task Task @relation(fields:[taskId],references:[id],onDelete:Cascade)
  name String
  path String
+ contents Bytes?
  mime String
  size Int
  createdAt DateTime @default(now())

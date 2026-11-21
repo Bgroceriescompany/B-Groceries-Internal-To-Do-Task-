@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "npm ci --include=dev",
+  "buildCommand": "node ops/build-vercel.mjs",
+  "outputDirectory": "frontend/dist",
+  "functions": {
+    "api/handler.js": {
+      "maxDuration": 60
+    }
+  },
+  "routes": [
+    { "src": "^/api/(.+)$", "dest": "/api/handler?__express_path=$1" },
+    { "handle": "filesystem" }
+  ],
+  "crons": [{ "path": "/api/maintenance", "schedule": "0 0 * * *" }]
+}

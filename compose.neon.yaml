@@ -1,0 +1,16 @@
+services:
+  postgres:
+    profiles: [local-postgres]
+  backup:
+    profiles: [local-postgres]
+  migrate:
+    environment:
+      DATABASE_URL: ${NEON_DATABASE_URL:?Set NEON_DATABASE_URL in the root .env}
+    depends_on: !reset {}
+    command: [sh, -c, 'node scripts/check-neon.mjs && npm run migrate && npm run seed']
+  api:
+    environment:
+      DATABASE_URL: ${NEON_DATABASE_URL:?Set NEON_DATABASE_URL in the root .env}
+  worker:
+    environment:
+      DATABASE_URL: ${NEON_DATABASE_URL:?Set NEON_DATABASE_URL in the root .env}
