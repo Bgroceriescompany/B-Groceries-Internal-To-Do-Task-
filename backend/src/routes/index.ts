@@ -3,11 +3,11 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { auth, roles } from "../middleware/auth.js";
 import { loginInput } from "../validators/index.js";
-import { login, rotate, hashToken } from "../services/auth.js";
+import { login, logout, rotate } from "../services/auth.js";
 import { db, env, origins } from "../config/index.js";
 import { ensure } from "../utils/errors.js";
 import * as c from "../controllers/api.js";
-import { exportReport } from "../modules/reports/controller.js";
+import { exportReport, previewReport } from "../modules/reports/controller.js";
 import {
   upload,
   saveUpload,
@@ -56,11 +56,9 @@ router.post("/auth/refresh", async (req, res) => {
     .json({ user: result.user, accessToken: result.accessToken });
 });
 router.post("/auth/logout", async (req, res) => {
-  if (req.cookies.refresh)
-    await db.session.updateMany({
-      where: { tokenHash: hashToken(req.cookies.refresh) },
-      data: { revokedAt: new Date() },
-    });
+  if (typeof req.cookies.refresh === "string" && req.cookies.refresh) {
+    await logout(req.cookies.refresh);
+  }
   res.clearCookie("refresh", cookieOptions).json({ ok: true });
 });
 router.use(auth);
@@ -168,7 +166,7 @@ router.get(
   },
 );
 router.get("/tasks", c.listTasks);
-router.post("/tasks", roles("ADMIN", "DIRECTOR", "MANAGER"), c.addTask);
+router.post("/tasks", roles("ADMIN", "DIRECTOR", "MANAGER"), upload, c.addTask);
 router.get("/tasks/:id", c.getTask);
 router.patch("/tasks/:id/status", c.changeTask);
 router.post("/tasks/:id/attachments", upload, saveUpload);
@@ -236,6 +234,8 @@ router.get(
   c.listTasks,
 );
 router.get("/notifications", c.notifications);
+router.patch("/notifications/read-all", c.readAllNotifications);
 router.patch("/notifications/:id/read", c.readNotification);
 router.get("/audit", roles("ADMIN", "DIRECTOR"), c.audit);
+router.get("/reports/preview", previewReport);
 router.get("/reports/:format", exportReport);

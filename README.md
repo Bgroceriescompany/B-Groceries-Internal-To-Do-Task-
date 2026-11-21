@@ -54,6 +54,19 @@ This setup starts with fresh application records. Previous accounts, tasks, and 
 
 ## Use Neon PostgreSQL
 
+### Local development with npm
+
+1. In Neon, open **Connect**, select the branch, database, and owner role, and turn off **Connection pooling**. Copy the direct connection URL.
+2. Replace `DATABASE_URL` in `backend/.env` with that URL. Set `sslmode=verify-full`, add `schema=bgroceries`, and keep any other parameters Neon provides.
+
+   ```dotenv
+   DATABASE_URL="postgresql://ROLE:PASSWORD@ep-EXAMPLE.REGION.aws.neon.tech/neondb?sslmode=verify-full&channel_binding=require&schema=bgroceries"
+   ```
+
+3. Run `npm run setup:neon -w backend` from the repository root. This verifies the connection, applies Prisma migrations, and seeds the administrator if needed. Restart the backend with `npm run dev -w backend` to use Neon. Existing local records stay in the local database.
+
+### Docker Compose
+
 1. Open your Neon project and select **Connect**. Pick the branch, database, and owner role you want for the app, then turn off **Connection pooling** to copy the direct PostgreSQL URL.
 2. Save the full URL as `NEON_DATABASE_URL` in the root `.env`. Set `sslmode=verify-full`, add `schema=bgroceries`, and keep any other query parameters Neon provides. Keep this URL on the backend host.
 
@@ -161,6 +174,16 @@ Open **Settings** to select **Header** or **Sidebar** navigation, choose **Light
 The BullMQ worker schedules maintenance every minute. It marks due-soon (within 24 hours) and overdue notifications with transactional claims, creates recurring tasks under a unique parent constraint, and sends pending notifications through SMTP if configured. Failed jobs retry with exponential backoff. Real-time API assignment/review notifications use private Socket.IO rooms; scheduled notifications are also picked up by the UI's 30-second polling.
 
 Set `SMTP_HOST`, `SMTP_PORT`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `MAIL_FROM` in `.env`, then recreate the worker. Without an SMTP host, in-app notifications still work. Email delivery is at least once: a crash after SMTP acceptance and before database acknowledgement can produce a duplicate. Real SMTP delivery requires your provider and credentials and is not covered by the automated tests.
+
+### Telegram alerts
+
+Create a bot with BotFather and give it access to the destination chat. Use a chat whose members can see employee names and task titles. For a private conversation, send the bot `/start` first. [Telegram bot setup guide](https://core.telegram.org/bots/tutorial)
+
+Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `backend/.env` for local npm development, the root `.env` for Docker Compose, or the server environment variables for Vercel. Restart the API and any maintenance worker after changing these values. Telegram delivery is enabled when both fields are set.
+
+Successful sign-ins, explicit sign-outs, new assignments, and task moves to In Progress, In Review, or Completed send a **New** alert. Creating the next occurrence of a recurring task sends a **Repeat** alert when maintenance is running. Each message includes the name, event or task status, and Phnom Penh time. Task alerts also show the task title and who assigned it. Telegram delivery failures are logged and the app still completes the requested action.
+
+Unfinished tasks send a **Due soon** alert when a reminder check finds them within 24 hours of the deadline, and an **Overdue** alert when a check finds them past the deadline. Each reminder is sent once per task and includes the deadline. The maintenance worker or Vercel Cron runs these checks. When running just the backend locally, set `LOCAL_DUE_REMINDERS=1` in `backend/.env` and restart it to check every minute.
 
 ## Development and tests
 

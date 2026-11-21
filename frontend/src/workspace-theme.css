@@ -48,12 +48,7 @@ body {
 :is(.error, .late) {
   color: var(--danger-text) !important;
 }
-:is(
-  .report-options button span,
-  .panel-heading > svg,
-  .search svg,
-  .department-metrics dt
-) {
+:is(.panel-heading > svg, .search svg, .department-metrics dt) {
   color: var(--muted);
 }
 .kpi-card progress {

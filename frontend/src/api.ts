@@ -64,10 +64,13 @@ export type Task = {
   description: string;
   status: string;
   priority: string;
+  startAt: string | null;
   dueAt: string;
+  completedAt: string | null;
   weight: number;
   assigneeId: string;
   assignee: User;
+  creator: { id: string; name: string };
   department: { name: string };
   approvals?: {
     id: string;
@@ -77,5 +80,5 @@ export type Task = {
     createdAt: string;
   }[];
   history?: { id: string; action: string; createdAt: string }[];
-  attachments?: { id: string; name: string }[];
+  attachments?: { id: string; name: string; mime: string }[];
 };

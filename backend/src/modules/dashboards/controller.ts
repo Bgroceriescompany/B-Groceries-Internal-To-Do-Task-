@@ -35,6 +35,7 @@ export const dashboard: RequestHandler = async (req, res) => {
     members: [...members].map(([id, tasks]) => ({
       id,
       name: tasks[0].assignee.name,
+      position: tasks[0].assignee.position,
       ...calculateKpis(tasks),
     })),
     ...calculateKpis(records),

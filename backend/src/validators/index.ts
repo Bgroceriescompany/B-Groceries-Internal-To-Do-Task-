@@ -3,16 +3,23 @@ export const loginInput = z.object({
   email: z.string().email(),
   password: z.string().min(1).max(200),
 });
-export const taskInput = z.object({
-  title: z.string().trim().min(3).max(200),
-  description: z.string().max(10000).default(""),
-  assigneeId: z.string().uuid(),
-  departmentId: z.string().uuid(),
-  dueAt: z.string().datetime(),
-  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
-  weight: z.number().positive().max(100).default(1),
-  recurrenceDays: z.number().int().min(1).max(365).nullable().optional(),
-});
+export const taskInput = z
+  .object({
+    title: z.string().trim().min(3).max(200),
+    description: z.string().max(10000).default(""),
+    assigneeId: z.string().uuid(),
+    departmentId: z.string().uuid(),
+    startAt: z.string().datetime().nullish(),
+    dueAt: z.string().datetime(),
+    priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
+    weight: z.number().positive().max(100).default(1),
+    recurrenceDays: z.number().int().min(1).max(365).nullable().optional(),
+  })
+  .refine(
+    (task) =>
+      !task.startAt || Date.parse(task.startAt) <= Date.parse(task.dueAt),
+    { path: ["dueAt"], message: "Due date must be on or after the start date" },
+  );
 export const positionInput = z
   .string()
   .trim()

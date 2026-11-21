@@ -1,7 +1,7 @@
 import pg from "pg";
 
 const guidance =
-  "Set NEON_DATABASE_URL to a direct Neon PostgreSQL URL with sslmode=verify-full and schema=bgroceries.";
+  "Set DATABASE_URL in backend/.env (or NEON_DATABASE_URL in the root .env for Docker) to a direct Neon PostgreSQL URL with sslmode=verify-full and schema=bgroceries.";
 
 let url;
 try {

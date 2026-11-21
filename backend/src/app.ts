@@ -2,6 +2,7 @@ import express from "express";
 import helmet from "helmet";
 import cors from "cors";
 import cookieParser from "cookie-parser";
+import multer from "multer";
 import rateLimit from "express-rate-limit";
 import { pinoHttp } from "pino-http";
 import swaggerUi from "swagger-ui-express";
@@ -76,6 +77,8 @@ app.use(((err: any, req: any, res: any, next: any) => {
     return res
       .status(413)
       .json({ message: `File exceeds ${attachmentLimitMb} MB` });
+  if (err instanceof multer.MulterError)
+    return res.status(400).json({ message: "Invalid attachment upload" });
   if (err.type === "entity.parse.failed")
     return res.status(400).json({ message: "Invalid JSON" });
   logger.error({ err }, "Request failed");

@@ -7,7 +7,11 @@ import { access } from "../roles/access.js";
 export async function reportData(
   source: string,
   user: Request["user"],
-): Promise<{ headers: string[]; values: (string | number)[][] }> {
+): Promise<{
+  headers: string[];
+  values: (string | number)[][];
+  summary?: ReturnType<typeof calculateKpis>;
+}> {
   const scope = taskScope(user);
   const departmentId =
     user.departmentId ?? "00000000-0000-0000-0000-000000000000";
@@ -51,6 +55,9 @@ export async function reportData(
         "Approved",
         "In review",
         "Overdue",
+        "Completion %",
+        "On time %",
+        "Weighted score %",
       ],
       values: rows.map((r) => {
         const k = calculateKpis(r.tasks);
@@ -61,6 +68,9 @@ export async function reportData(
           k.completed,
           k.inReview,
           k.overdue,
+          k.completionRate,
+          k.onTimeRate,
+          k.weightedScore,
         ];
       }),
     };
@@ -109,16 +119,32 @@ export async function reportData(
     const rows = await db.approval.findMany({
       where: { task: scope },
       include: {
-        task: { select: { title: true } },
+        task: {
+          select: {
+            title: true,
+            department: { select: { name: true } },
+            assignee: { select: { name: true } },
+          },
+        },
         reviewer: { select: { name: true } },
       },
       orderBy: { createdAt: "desc" },
       take: 10000,
     });
     return {
-      headers: ["Task", "Reviewer", "Decision", "Comment", "Date"],
+      headers: [
+        "Task",
+        "Department",
+        "Assignee",
+        "Reviewer",
+        "Decision",
+        "Comment",
+        "Date",
+      ],
       values: rows.map((r) => [
         r.task.title,
+        r.task.department.name,
+        r.task.assignee.name,
         r.reviewer.name,
         r.decision,
         r.comment,
@@ -132,13 +158,15 @@ export async function reportData(
     include: {
       department: true,
       assignee: { select: { id: true, name: true, position: true } },
+      creator: { select: { name: true } },
     },
-    orderBy: { dueAt: "asc" },
+    orderBy: [{ dueAt: "asc" }, { id: "asc" }],
     ...(source === "tasks" ? { take: 10000 } : {}),
   });
   if (source === "positions") {
     const rows = positionKpis(tasks, await visiblePositionRoster(user));
     return {
+      summary: calculateKpis(tasks),
       headers: [
         "Position",
         "People",
@@ -168,6 +196,7 @@ export async function reportData(
     });
     const k = calculateKpis(tasks);
     return {
+      summary: k,
       headers: [
         "Name",
         "Position",
@@ -194,21 +223,38 @@ export async function reportData(
   }
   if (source === "tasks")
     return {
+      summary: calculateKpis(tasks),
       headers: [
         "Title",
+        "Description",
         "Department",
         "Assignee",
+        "Position",
+        "Assigned by",
         "Status",
+        "Priority",
+        "Start date",
         "Due date",
+        "Completed on",
+        "Created on",
         "Weight",
+        "Repeat (days)",
       ],
       values: tasks.map((t) => [
         t.title,
+        t.description,
         t.department.name,
         t.assignee.name,
+        t.assignee.position ?? "",
+        t.creator.name,
         t.status,
+        t.priority,
+        t.startAt?.toISOString() ?? "",
         t.dueAt.toISOString(),
+        t.completedAt?.toISOString() ?? "",
+        t.createdAt.toISOString(),
         t.weight,
+        t.recurrenceDays ?? "",
       ]),
     };
   const groups = new Map<string, typeof tasks>();
@@ -219,8 +265,9 @@ export async function reportData(
     groups.set(key, group);
   }
   return {
+    summary: calculateKpis(tasks),
     headers: [
-      source === "overview" ? "Department" : "Employee",
+      ...(source === "overview" ? ["Department"] : ["Name", "Position"]),
       "Total",
       "Approved",
       "In review",
@@ -232,9 +279,9 @@ export async function reportData(
     values: [...groups.values()].map((group) => {
       const k = calculateKpis(group);
       return [
-        source === "overview"
-          ? group[0].department.name
-          : group[0].assignee.name,
+        ...(source === "overview"
+          ? [group[0].department.name]
+          : [group[0].assignee.name, group[0].assignee.position ?? ""]),
         k.total,
         k.completed,
         k.inReview,

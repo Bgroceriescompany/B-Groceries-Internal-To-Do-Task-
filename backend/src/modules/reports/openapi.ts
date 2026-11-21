@@ -30,8 +30,10 @@ const endpoints = [
   ["get", "/approvals", "Awaiting review"],
   ["get", "/notifications", "List notifications"],
   ["patch", "/notifications/{id}/read", "Mark read"],
+  ["patch", "/notifications/read-all", "Mark all notifications read"],
   ["get", "/audit", "Audit trail"],
   ["get", "/reports/{format}", "Export CSV XLSX PDF"],
+  ["get", "/reports/preview", "Preview report rows and summary"],
 ];
 for (const [method, path, summary, schema] of endpoints) {
   const parameters: any[] = [];
@@ -42,7 +44,7 @@ for (const [method, path, summary, schema] of endpoints) {
       required: true,
       schema: { type: "string", enum: ["DIRECTOR", "MANAGER", "EMPLOYEE"] },
     });
-  if (path.includes("{format}"))
+  if (path.startsWith("/reports/"))
     parameters.push({
       in: "query",
       name: "module",
@@ -62,6 +64,20 @@ for (const [method, path, summary, schema] of endpoints) {
           "roles",
         ],
       },
+    });
+  if (path === "/reports/preview")
+    parameters.push(
+      ...["page", "limit"].map((name) => ({
+        in: "query",
+        name,
+        schema: { type: "integer", minimum: 1 },
+      })),
+    );
+  if (path === "/notifications" && method === "get")
+    parameters.push({
+      in: "query",
+      name: "includeCounts",
+      schema: { type: "string", enum: ["1"] },
     });
   if (path.includes("{id}"))
     parameters.push({
@@ -131,6 +147,21 @@ for (const [method, path, summary, schema] of endpoints) {
         },
       },
     };
+  if (path === "/tasks" && method === "post")
+    entry.requestBody.content["multipart/form-data"] = {
+      schema: {
+        type: "object",
+        required: ["task"],
+        properties: {
+          task: { type: "string", description: "TaskInput encoded as JSON" },
+          file: {
+            type: "string",
+            format: "binary",
+            description: "Optional PDF, PNG, or JPEG reference",
+          },
+        },
+      },
+    };
   if (path.endsWith("/attachments"))
     entry.requestBody = {
       required: true,
@@ -197,6 +228,7 @@ export const openapi = {
           description: str,
           assigneeId: uuid,
           departmentId: uuid,
+          startAt: { type: "string", format: "date-time", nullable: true },
           dueAt: { type: "string", format: "date-time" },
           priority: {
             type: "string",

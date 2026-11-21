@@ -11,7 +11,6 @@
   --muted: #aebbd0;
   --primary: #77bc1f;
   --primary-text: #a3dd54;
-  --banner: #172232;
   --wash: #263b17;
   background: var(--canvas);
   color: var(--ink);
@@ -27,7 +26,6 @@
   --ink: #172437;
   --muted: #54667e;
   --primary-text: #47790c;
-  --banner: #e9f0f8;
   --wash: #dcecca;
 }
 .main-area {
@@ -136,26 +134,11 @@ main {
 }
 .page-heading {
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 20px;
-  padding: 24px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  padding: 4px 0 16px;
   margin-bottom: 24px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background:
-    radial-gradient(
-        circle at 1px 1px,
-        color-mix(in srgb, var(--muted), transparent 88%) 1px,
-        transparent 0
-      )
-      0 0 / 16px 16px,
-    radial-gradient(ellipse at top right, var(--wash), transparent 62%),
-    var(--banner);
-}
-.heading-art {
-  width: 66px;
-  height: 66px;
-  object-fit: contain;
+  border-bottom: 1px solid var(--border);
 }
 .heading-copy {
   min-width: 0;
@@ -163,10 +146,6 @@ main {
 .page-heading h1 {
   font-weight: 780;
   font-size: clamp(1.55rem, 3vw, 2.2rem);
-}
-.page-heading .eyebrow {
-  color: var(--primary-text);
-  margin-bottom: 4px;
 }
 :is(
   .page-heading p,
@@ -194,14 +173,7 @@ main {
 ) {
   color: var(--muted);
 }
-:is(
-  .panel,
-  .stat-card,
-  .modal,
-  .error-state,
-  .loading,
-  .report-options button
-) {
+:is(.panel, .stat-card, .modal, .error-state, .loading) {
   background: var(--surface);
   border-color: var(--border);
   color: var(--ink);
@@ -222,11 +194,8 @@ main {
 :is(th, td, .filters, .pagination, .notification-list article) {
   border-color: var(--border);
 }
-:is(.task-link, .report-options strong, .legend strong) {
+:is(.task-link, .legend strong) {
   color: var(--ink);
-}
-:is(.report-options button:hover, .attachment:hover) {
-  background: var(--raised);
 }
 .stat-card {
   border-radius: 14px;
@@ -234,7 +203,7 @@ main {
 .stat-card strong {
   font-weight: 750;
 }
-:is(.department-icon, .report-icon) {
+.department-icon {
   background: var(--wash);
   color: var(--primary-text);
 }
@@ -346,16 +315,10 @@ main {
     padding: 16px 12px 0;
   }
   .page-heading {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    padding: 16px;
-  }
-  .heading-art {
-    width: 44px;
-    height: 44px;
   }
   .page-heading > button {
-    grid-column: 2;
     justify-self: start;
   }
   .login-form {

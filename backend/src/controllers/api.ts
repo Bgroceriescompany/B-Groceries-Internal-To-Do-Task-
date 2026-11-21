@@ -13,5 +13,6 @@ export { dashboard } from "../modules/dashboards/controller.js";
 export {
   notifications,
   readNotification,
+  readAllNotifications,
 } from "../modules/notifications/controller.js";
 export { audit } from "../modules/audit/controller.js";

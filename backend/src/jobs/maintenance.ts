@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { db } from "../config/index.js";
+import { sendTelegramAlert } from "../services/telegram.js";
 const smtp = process.env.SMTP_HOST
   ? nodemailer.createTransport({
       host: process.env.SMTP_HOST,
@@ -11,7 +12,7 @@ const smtp = process.env.SMTP_HOST
     })
   : null;
 
-export async function processMaintenance() {
+export async function processDueReminders() {
   const now = new Date();
   const tasks = await db.task.findMany({
     where: {
@@ -19,43 +20,73 @@ export async function processMaintenance() {
       OR: [
         { dueAt: { lt: now }, overdueNotified: false },
         {
-          dueAt: { gte: now, lte: new Date(Date.now() + 86400000) },
+          dueAt: { gte: now, lte: new Date(now.getTime() + 86400000) },
           reminderSent: false,
         },
       ],
     },
+    include: {
+      assignee: { select: { name: true } },
+      creator: { select: { name: true } },
+    },
+    orderBy: [{ dueAt: "asc" }, { id: "asc" }],
     take: 200,
   });
   for (const task of tasks) {
     const overdue = task.dueAt < now;
-    await db.$transaction(async (tx) => {
+    const status = overdue ? "Overdue" : "Due soon";
+    const notification = await db.$transaction(async (tx) => {
       const claimed = await tx.task.updateMany({
         where: {
           id: task.id,
+          status: { not: "COMPLETED" },
+          dueAt: task.dueAt,
           ...(overdue ? { overdueNotified: false } : { reminderSent: false }),
         },
         data: overdue ? { overdueNotified: true } : { reminderSent: true },
       });
-      if (claimed.count)
-        await tx.notification.create({
-          data: {
-            userId: task.assigneeId,
-            message: (overdue ? "Overdue: " : "Due soon: ") + task.title,
-          },
-        });
+      if (!claimed.count) return null;
+      return tx.notification.create({
+        data: {
+          userId: task.assigneeId,
+          taskId: task.id,
+          message: status + ": " + task.title,
+        },
+      });
+    });
+    if (!notification) continue;
+    await sendTelegramAlert({
+      name: task.assignee.name,
+      status,
+      time: notification.createdAt,
+      kind: "New",
+      task: {
+        title: task.title,
+        assignedBy: task.creator.name,
+        dueAt: task.dueAt,
+      },
     });
   }
+}
+
+export async function processMaintenance() {
+  await processDueReminders();
   const recurring = await db.task.findMany({
     where: { status: "COMPLETED", recurrenceDays: { not: null }, child: null },
     take: 1000,
   });
   for (const task of recurring) {
     if (await db.task.findUnique({ where: { parentId: task.id } })) continue;
-    await db.$transaction(async (tx) => {
+    const next = await db.$transaction(async (tx) => {
       const dueAt = new Date(
         Math.max(task.dueAt.getTime(), task.completedAt!.getTime()) +
           task.recurrenceDays! * 86400000,
       );
+      const startAt = task.startAt
+        ? new Date(
+            task.startAt.getTime() + dueAt.getTime() - task.dueAt.getTime(),
+          )
+        : null;
       const next = await tx.task.create({
         data: {
           title: task.title,
@@ -67,7 +98,12 @@ export async function processMaintenance() {
           weight: task.weight,
           recurrenceDays: task.recurrenceDays,
           parentId: task.id,
+          startAt,
           dueAt,
+        },
+        include: {
+          assignee: { select: { name: true } },
+          creator: { select: { name: true } },
         },
       });
       await tx.taskHistory.create({
@@ -80,9 +116,18 @@ export async function processMaintenance() {
       await tx.notification.create({
         data: {
           userId: task.assigneeId,
+          taskId: next.id,
           message: "Recurring task: " + task.title,
         },
       });
+      return next;
+    });
+    await sendTelegramAlert({
+      name: next.assignee.name,
+      status: "To do",
+      time: next.createdAt,
+      kind: "Repeat",
+      task: { title: next.title, assignedBy: next.creator.name },
     });
   }
   if (smtp) {

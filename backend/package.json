@@ -11,6 +11,7 @@
     "generate": "prisma generate",
     "migrate": "prisma migrate deploy",
     "seed": "tsx prisma/seed.ts",
+    "setup:neon": "node --env-file-if-exists=.env scripts/check-neon.mjs && npm run migrate && npm run seed",
     "test": "vitest run"
   },
   "dependencies": {

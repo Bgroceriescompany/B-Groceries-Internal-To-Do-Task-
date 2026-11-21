@@ -65,6 +65,7 @@ model Task {
  description String @default("")
  priority String @default("MEDIUM")
  status Status @default(TODO)
+ startAt DateTime?
  dueAt DateTime
  completedAt DateTime?
  overdueNotified Boolean @default(false)
@@ -83,6 +84,7 @@ model Task {
  approvals Approval[]
  history TaskHistory[]
  attachments Attachment[]
+ notifications Notification[]
  createdAt DateTime @default(now())
  updatedAt DateTime @updatedAt
  @@index([departmentId,status,dueAt])
@@ -122,11 +124,14 @@ model Notification {
  id String @id @default(uuid()) @db.Uuid
  userId String @db.Uuid
  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ taskId String? @db.Uuid
+ task Task? @relation(fields:[taskId],references:[id],onDelete:SetNull)
  message String
  read Boolean @default(false)
  emailedAt DateTime?
  createdAt DateTime @default(now())
  @@index([userId,read,createdAt])
+ @@index([taskId])
 }
 model Audit {
  id String @id @default(uuid()) @db.Uuid

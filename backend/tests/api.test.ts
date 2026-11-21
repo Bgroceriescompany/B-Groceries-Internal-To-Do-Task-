@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import request from "supertest";
 import { randomUUID } from "node:crypto";
 import argon2 from "argon2";
@@ -20,6 +20,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     outsideToken = "";
   const ids: string[] = [];
   beforeAll(async () => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
     if (!new URL(process.env.DATABASE_URL!).pathname.endsWith("_test"))
       throw Error("Integration tests require a database ending in _test");
     ({ app } = await import("../src/app.js"));
@@ -59,6 +60,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     }
   }, 30000);
   afterAll(async () => {
+    vi.unstubAllEnvs();
     if (!db) return;
     await db.audit.deleteMany({ where: { actorId: { in: ids } } });
     await db.task.deleteMany({ where: { creatorId: { in: ids } } });
@@ -258,18 +260,31 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     ).toBe(403);
   });
   it("creates a task and audit transaction", async () => {
-    const r = await request(app)
+    const startAt = new Date().toISOString();
+    const dueAt = new Date(Date.now() + 86400000).toISOString();
+    const input = {
+      title: "Integration task " + suffix,
+      assigneeId: employee.id,
+      departmentId: department.id,
+      dueAt,
+      weight: 3,
+    };
+    await request(app)
       .post("/api/tasks")
       .auth(adminToken, { type: "bearer" })
       .send({
-        title: "Integration task " + suffix,
-        assigneeId: employee.id,
-        departmentId: department.id,
-        dueAt: new Date(Date.now() + 86400000).toISOString(),
-        weight: 3,
-      });
+        ...input,
+        startAt: new Date(Date.now() + 172800000).toISOString(),
+      })
+      .expect(400);
+    const r = await request(app)
+      .post("/api/tasks")
+      .auth(adminToken, { type: "bearer" })
+      .send({ ...input, startAt });
     expect(r.status).toBe(201);
     task = r.body;
+    expect(task).toMatchObject({ startAt, dueAt, completedAt: null });
+    expect(task.creator).toEqual({ id: admin.id, name: admin.name });
     expect(await db.audit.count({ where: { entityId: task.id } })).toBe(1);
   });
   it("isolates employee data", async () => {
@@ -281,6 +296,96 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       .get("/api/tasks")
       .auth(outsideToken, { type: "bearer" });
     expect(list.body.items).toHaveLength(0);
+  });
+  it("previews detailed task reports with the same scoped data as exports", async () => {
+    const query = { module: "tasks", limit: 1 };
+    const preview = await request(app)
+      .get("/api/reports/preview")
+      .query(query)
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(preview.body.total).toBe(1);
+    expect(preview.body.summary.total).toBe(1);
+    const row = Object.fromEntries(
+      preview.body.headers.map((header: string, i: number) => [
+        header,
+        preview.body.rows[0][i],
+      ]),
+    );
+    expect(row).toMatchObject({
+      Title: task.title,
+      "Assigned by": admin.name,
+      "Start date": task.startAt,
+      "Due date": task.dueAt,
+      Position: "Cashier",
+    });
+    const next = await request(app)
+      .get("/api/reports/preview")
+      .query({ ...query, page: 2 })
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(next.body.rows).toEqual([]);
+    const csv = await request(app)
+      .get("/api/reports/csv?module=tasks")
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(csv.text).toContain('"Assigned by"');
+    expect(csv.text).toContain(task.startAt);
+    const outsider = await request(app)
+      .get("/api/reports/preview")
+      .query(query)
+      .auth(outsideToken, { type: "bearer" })
+      .expect(200);
+    expect(outsider.body.rows).toEqual([]);
+  });
+  it("links visible task notifications and marks every page read only for the signed-in user", async () => {
+    const conflict = await db.notification.create({
+      data: {
+        userId: outsider.id,
+        taskId: task.id,
+        message: "Out-of-scope test link",
+      },
+    });
+    await db.notification.createMany({
+      data: ["Reminder one", "Reminder two"].map((message) => ({
+        userId: employee.id,
+        taskId: task.id,
+        message,
+      })),
+    });
+    const query = { includeCounts: 1, page: 1, limit: 1 };
+    const first = await request(app)
+      .get("/api/notifications")
+      .query(query)
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(first.body.items).toHaveLength(1);
+    expect(first.body.items[0].taskId).toBe(task.id);
+    expect(first.body.unread).toBe(3);
+    const outOfScope = await request(app)
+      .get("/api/notifications")
+      .query(query)
+      .auth(outsideToken, { type: "bearer" })
+      .expect(200);
+    expect(outOfScope.body.items[0]).toMatchObject({
+      id: conflict.id,
+      taskId: null,
+    });
+    const result = await request(app)
+      .patch("/api/notifications/read-all")
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(result.body.count).toBe(3);
+    const read = await request(app)
+      .get("/api/notifications")
+      .query({ ...query, page: 2 })
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(read.body.unread).toBe(0);
+    expect(read.body.items[0].read).toBe(true);
+    expect(
+      (await db.notification.findUnique({ where: { id: conflict.id } })).read,
+    ).toBe(false);
   });
   it("rejects assignment outside department", async () => {
     const r = await request(app)
@@ -419,6 +524,62 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       ).unlink((await import("node:path")).resolve("uploads", file.path));
     }
   });
+  it("creates a task with a reference visible to its assignee", async () => {
+    const title = "Task with a reference " + suffix;
+    const payload = JSON.stringify({
+      title,
+      assigneeId: employee.id,
+      departmentId: department.id,
+      dueAt: new Date(Date.now() + 86400000).toISOString(),
+    });
+    const create = (text: string) =>
+      request(app)
+        .post("/api/tasks")
+        .auth(managerToken, { type: "bearer" })
+        .field("task", payload)
+        .attach("file", Buffer.from(text), {
+          filename: "reference.dat",
+          contentType: "application/pdf",
+        });
+
+    await create("invalid PDF").expect(400);
+    expect(await db.task.count({ where: { title } })).toBe(0);
+
+    const contents = "%PDF-1.4\n%%EOF";
+    const assigned = await create(contents).expect(201);
+    const endpoint = "/api/tasks/" + assigned.body.id;
+    const detail = await request(app)
+      .get(endpoint)
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(detail.body.creator).toEqual({ id: manager.id, name: manager.name });
+    expect(detail.body.attachments).toHaveLength(1);
+    const [file] = detail.body.attachments;
+    expect(file).toMatchObject({
+      name: "reference.dat",
+      mime: "application/pdf",
+    });
+
+    const list = await request(app)
+      .get("/api/tasks")
+      .query({ search: title })
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    expect(list.body.items[0].creator).toEqual(detail.body.creator);
+
+    const fileEndpoint = "/api/attachments/" + file.id;
+    await request(app)
+      .get(fileEndpoint)
+      .auth(outsideToken, { type: "bearer" })
+      .expect(404);
+    const response = await request(app)
+      .get(fileEndpoint)
+      .auth(employeeToken, { type: "bearer" })
+      .buffer(true)
+      .expect("Content-Type", "application/pdf")
+      .expect(200);
+    expect(response.body.toString()).toBe(contents);
+  });
   it("rotates refresh tokens and revokes reused families", async () => {
     const signed = await request(app)
       .post("/api/auth/login")
@@ -460,6 +621,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
         departmentId: department.id,
         status: "COMPLETED",
         completedAt: new Date(),
+        startAt: new Date(Date.now() - 3600000),
         dueAt: new Date(),
         recurrenceDays: 7,
       },
@@ -486,6 +648,12 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     await processMaintenance();
     await processMaintenance();
     expect(await db.task.count({ where: { parentId: recurring.id } })).toBe(1);
+    const next = await db.task.findUnique({
+      where: { parentId: recurring.id },
+    });
+    expect(next.dueAt.getTime() - next.startAt.getTime()).toBe(
+      recurring.dueAt.getTime() - recurring.startAt.getTime(),
+    );
     expect(
       await db.notification.count({
         where: { message: "Overdue: " + overdue.title },
@@ -536,7 +704,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
           title: "Socket " + suffix,
           assigneeId: employee.id,
           departmentId: department.id,
-          dueAt: new Date().toISOString(),
+          dueAt: new Date(Date.now() + 172800000).toISOString(),
         });
       expect(r.status).toBe(201);
       expect((await notification).userId).toBe(employee.id);
@@ -546,4 +714,106 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       await new Promise<void>((resolve) => sockets.io!.close(() => resolve()));
     }
   }, 10000);
+  it("alerts Telegram for sign-in, sign-out, assignments, and tracked task statuses", async () => {
+    const delivery = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () => new Response());
+    vi.stubGlobal("fetch", delivery);
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "123:test-token");
+    vi.stubEnv("TELEGRAM_CHAT_ID", "12345");
+    try {
+      await request(app)
+        .post("/api/auth/login")
+        .send({ email: admin.email, password: "wrong-password" })
+        .expect(401);
+      const signedIn = await request(app)
+        .post("/api/auth/login")
+        .send({ email: admin.email, password })
+        .expect(200);
+      const renewed = await request(app)
+        .post("/api/auth/refresh")
+        .set("Cookie", signedIn.headers["set-cookie"][0].split(";")[0])
+        .expect(200);
+      const cookie = renewed.headers["set-cookie"][0].split(";")[0];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await request(app)
+          .post("/api/auth/logout")
+          .set("Cookie", cookie)
+          .expect(200);
+      }
+
+      const title = "Telegram assignment " + suffix;
+      const created = await request(app)
+        .post("/api/tasks")
+        .auth(managerToken, { type: "bearer" })
+        .send({
+          title,
+          assigneeId: employee.id,
+          departmentId: department.id,
+          dueAt: new Date().toISOString(),
+          recurrenceDays: 7,
+        })
+        .expect(201);
+      const endpoint = "/api/tasks/" + created.body.id + "/status";
+      for (const status of ["IN_PROGRESS", "IN_REVIEW"]) {
+        await request(app)
+          .patch(endpoint)
+          .auth(employeeToken, { type: "bearer" })
+          .send({ status })
+          .expect(200);
+      }
+      const completed = await request(app)
+        .patch(endpoint)
+        .auth(managerToken, { type: "bearer" })
+        .send({ status: "COMPLETED" })
+        .expect(200);
+      expect(completed.body.completedAt).toEqual(expect.any(String));
+      const overdueTitle = "Telegram overdue " + suffix;
+      const dueSoonTitle = "Telegram due soon " + suffix;
+      await db.task.createMany({
+        data: [
+          { title: overdueTitle, dueAt: new Date(Date.now() - 3600000) },
+          { title: dueSoonTitle, dueAt: new Date(Date.now() + 3600000) },
+        ].map((task) => ({
+          ...task,
+          creatorId: manager.id,
+          assigneeId: employee.id,
+          departmentId: department.id,
+        })),
+      });
+      const { processMaintenance } = await import("../src/jobs/maintenance.js");
+      await processMaintenance();
+      await processMaintenance();
+
+      const messages = delivery.mock.calls.map(
+        ([, init]) => JSON.parse(String(init?.body)).text,
+      );
+      expect(messages).toEqual([
+        expect.stringContaining("🔓 Task Status: Logged in"),
+        expect.stringContaining("🔒 Task Status: Logged out"),
+        expect.stringContaining(
+          `🆕 Alert: New\nTask: ${title}\nAssigned by: ${manager.name}`,
+        ),
+        expect.stringContaining("🚧 Task Status: In progress"),
+        expect.stringContaining("🔍 Task Status: In review"),
+        expect.stringContaining("✅ Task Status: Completed"),
+        expect.stringMatching(
+          new RegExp(
+            `⚠️ Task Status: Overdue[\\s\\S]*Task: ${overdueTitle}[\\s\\S]*\\nDue: `,
+          ),
+        ),
+        expect.stringMatching(
+          new RegExp(
+            `⏰ Task Status: Due soon[\\s\\S]*Task: ${dueSoonTitle}[\\s\\S]*\\nDue: `,
+          ),
+        ),
+        expect.stringContaining(
+          `🔁 Alert: Repeat\nTask: ${title}\nAssigned by: ${manager.name}`,
+        ),
+      ]);
+    } finally {
+      vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
+      vi.unstubAllGlobals();
+    }
+  }, 15000);
 });

@@ -2,12 +2,26 @@ import type { Request } from "express";
 import { z } from "zod";
 import { db } from "../config/index.js";
 import { taskInput } from "../validators/index.js";
-import { taskRepository } from "../repositories/tasks.js";
+import {
+  createTaskAttachment,
+  taskInclude,
+  taskRepository,
+  type TaskAttachmentData,
+} from "../repositories/tasks.js";
 import { ensure } from "../utils/errors.js";
 import { emitNotification } from "../sockets/index.js";
+import { sendTelegramAlert } from "./telegram.js";
+
+const telegramStatus = {
+  IN_PROGRESS: "In progress",
+  IN_REVIEW: "In review",
+  COMPLETED: "Completed",
+} as const;
+
 export async function createTask(
   input: z.infer<typeof taskInput>,
   actor: Request["user"],
+  reference?: TaskAttachmentData,
 ) {
   ensure(actor.role !== "EMPLOYEE", 403, "Permission denied");
   ensure(
@@ -25,8 +39,15 @@ export async function createTask(
   ensure(assignee, 400, "Assignee must belong to the task department");
   const result = await db.$transaction(async (tx) => {
     const task = await tx.task.create({
-      data: { ...input, dueAt: new Date(input.dueAt), creatorId: actor.id },
+      data: {
+        ...input,
+        startAt: input.startAt ? new Date(input.startAt) : null,
+        dueAt: new Date(input.dueAt),
+        creatorId: actor.id,
+      },
+      include: { creator: taskInclude.creator },
     });
+    if (reference) await createTaskAttachment(tx, task.id, actor.id, reference);
     await tx.taskHistory.create({
       data: { taskId: task.id, actorId: actor.id, action: "CREATED" },
     });
@@ -34,16 +55,27 @@ export async function createTask(
       data: { actorId: actor.id, action: "TASK_CREATED", entityId: task.id },
     });
     const notification = await tx.notification.create({
-      data: { userId: task.assigneeId, message: "New task: " + task.title },
+      data: {
+        userId: task.assigneeId,
+        taskId: task.id,
+        message: `New task: ${task.title} (assigned by ${task.creator.name})`,
+      },
     });
     return { task, notification };
   });
   emitNotification(result.task.assigneeId, result.notification);
+  await sendTelegramAlert({
+    name: assignee.name,
+    status: "To do",
+    time: result.task.createdAt,
+    kind: "New",
+    task: { title: result.task.title, assignedBy: result.task.creator.name },
+  });
   return result.task;
 }
 export async function transition(
   id: string,
-  status: string,
+  status: keyof typeof telegramStatus | "REJECTED",
   comment: string,
   actor: Request["user"],
 ) {
@@ -80,12 +112,12 @@ export async function transition(
     const changed = await tx.task.updateMany({
       where: { id, status: task.status },
       data: {
-        status: status as any,
+        status,
         completedAt: status === "COMPLETED" ? new Date() : null,
       },
     });
     ensure(changed.count === 1, 409, "Task changed. Refresh and try again");
-    await tx.taskHistory.create({
+    const history = await tx.taskHistory.create({
       data: {
         taskId: id,
         actorId: actor.id,
@@ -117,12 +149,29 @@ export async function transition(
     const notifications = await Promise.all(
       recipients.map((userId) =>
         tx.notification.create({
-          data: { userId, message: task.title + ": " + status },
+          data: {
+            userId,
+            taskId: task.id,
+            message: task.title + ": " + status,
+          },
         }),
       ),
     );
-    return { notifications, task: await tx.task.findUnique({ where: { id } }) };
+    return {
+      notifications,
+      time: history.createdAt,
+      task: await tx.task.findUnique({ where: { id } }),
+    };
   });
   result.notifications.forEach((n) => emitNotification(n.userId, n));
+  if (status !== "REJECTED") {
+    await sendTelegramAlert({
+      name: task.assignee.name,
+      status: telegramStatus[status],
+      time: result.time,
+      kind: "New",
+      task: { title: task.title, assignedBy: task.creator.name },
+    });
+  }
   return result.task;
 }

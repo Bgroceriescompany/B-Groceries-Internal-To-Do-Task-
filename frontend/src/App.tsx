@@ -52,6 +52,9 @@ import DashboardClock from "./components/DashboardClock";
 import { Button } from "./components/ui/button";
 import { api, useAuth, restore, errorText, type Task, type User } from "./api";
 const colors = ["#8292ac", "#38bdf8", "#ffb547", "#77bc1f", "#fb7185"];
+const attachmentTypes = "application/pdf,image/png,image/jpeg";
+const attachmentLimitMb =
+  import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ? 4 : 10;
 const nav = [
   ["overview", LayoutDashboard],
   ["tasks", ClipboardList],
@@ -143,6 +146,7 @@ function Modal({
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }}
       aria-label={title}
@@ -191,10 +195,12 @@ function DataForm({
   fields,
   onSave,
   submit = "save",
+  children,
 }: {
   fields: Field[];
   onSave: (data: Record<string, any>) => Promise<void>;
   submit?: string;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const [error, setError] = useState("");
@@ -258,6 +264,7 @@ function DataForm({
           )}
         </label>
       ))}
+      {children}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -270,6 +277,106 @@ function DataForm({
         {t(submit)}
       </Button>
     </form>
+  );
+}
+function AttachmentPreview({
+  file,
+  onClose,
+}: {
+  file: NonNullable<Task["attachments"]>[number];
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    let url = "";
+    api
+      .get<Blob>("/attachments/" + file.id, {
+        responseType: "blob",
+        signal: request.signal,
+      })
+      .then(({ data }) => {
+        if (request.signal.aborted) return;
+        if (
+          data.type !== file.mime ||
+          !attachmentTypes.split(",").includes(data.type)
+        ) {
+          setFailed(true);
+          return;
+        }
+        url = URL.createObjectURL(data);
+        setSrc(url);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setFailed(true);
+      });
+    return () => {
+      request.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [file.id, file.mime]);
+  return (
+    <Modal title={file.name} onClose={onClose}>
+      {failed ? (
+        <p className="error" role="alert">
+          {t("filePreviewError")}
+        </p>
+      ) : !src ? (
+        <p role="status">{t("loading")}</p>
+      ) : file.mime === "application/pdf" ? (
+        <iframe className="file-preview-pdf" src={src} title={file.name} />
+      ) : (
+        <img
+          className="file-preview-image"
+          src={src}
+          alt={file.name}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </Modal>
+  );
+}
+function TaskAttachments({
+  files,
+  download,
+}: {
+  files: Task["attachments"];
+  download: (url: string, name: string) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [preview, setPreview] = useState<
+    NonNullable<Task["attachments"]>[number] | null
+  >(null);
+  return (
+    <>
+      {files?.map((file) => (
+        <div className="attachment" key={file.id}>
+          <Paperclip size={16} aria-hidden="true" />
+          <span>{file.name}</span>
+          <Button size="sm" variant="outline" onClick={() => setPreview(file)}>
+            {t("previewFile")}
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t("download") + " " + file.name}
+            title={t("download")}
+            onClick={() => download("/attachments/" + file.id, file.name)}
+          >
+            <Download size={16} />
+          </Button>
+        </div>
+      ))}
+      {preview && (
+        <AttachmentPreview
+          key={preview.id}
+          file={preview}
+          onClose={() => setPreview(null)}
+        />
+      )}
+    </>
   );
 }
 function Login() {
@@ -371,6 +478,9 @@ function TaskColumn({
           <small>
             {task.assignee.name} · {task.department.name}
           </small>
+          <small>
+            {t("assignedByName", { name: task.creator?.name ?? "—" })}
+          </small>
           <span>
             <Badge value={task.priority} />
             <time dateTime={task.dueAt}>
@@ -402,7 +512,14 @@ function TaskTable({
       <table>
         <thead>
           <tr>
-            {["task", "assignee", "status", "due", "priority"].map((s) => (
+            {[
+              "task",
+              "assignee",
+              "assignedBy",
+              "status",
+              "due",
+              "priority",
+            ].map((s) => (
               <th key={s}>{t(s)}</th>
             ))}
           </tr>
@@ -428,6 +545,7 @@ function TaskTable({
                   {task.assignee.name}
                 </span>
               </td>
+              <td>{task.creator?.name ?? "—"}</td>
               <td>
                 <Badge value={task.status} />
               </td>
@@ -681,7 +799,8 @@ function PositionPerformance({
         <table>
           <thead>
             <tr>
-              <th>{t(mode === "personal" ? "name" : "position")}</th>
+              {mode === "personal" && <th>{t("name")}</th>}
+              <th>{t("position")}</th>
               {mode === "positions" && <th>{t("employees")}</th>}
               {keys.map((k) => (
                 <th key={k}>{t(k === "total" ? "totalTasks" : k)}</th>
@@ -692,16 +811,12 @@ function PositionPerformance({
             {(mode === "personal" ? [data.personal] : data.positions).map(
               (row) => (
                 <tr key={row.position ?? ""}>
-                  <td>
-                    <strong>
-                      {mode === "personal"
-                        ? name
-                        : row.position || t("unassignedPosition")}
-                    </strong>
-                    {mode === "personal" && (
-                      <small>{row.position || t("unassignedPosition")}</small>
-                    )}
-                  </td>
+                  {mode === "personal" && (
+                    <td>
+                      <strong>{name}</strong>
+                    </td>
+                  )}
+                  <td>{row.position || t("unassignedPosition")}</td>
                   {mode === "positions" && <td>{row.headcount}</td>}
                   {keys.map((k) => (
                     <td key={k}>
@@ -716,6 +831,276 @@ function PositionPerformance({
         </table>
         {mode === "positions" && !data.positions.length && <Empty />}
       </div>
+    </section>
+  );
+}
+const reportSummary = [
+  ["total", "totalTasks"],
+  ["completed", "completed"],
+  ["inReview", "inReview"],
+  ["overdue", "overdue"],
+  ["completionRate", "completionRate"],
+  ["onTimeRate", "onTimeRate"],
+  ["weightedScore", "weightedScore"],
+] as const;
+const reportHeaders: Record<string, string> = {
+  Title: "title",
+  Description: "description",
+  Name: "name",
+  Department: "department",
+  Assignee: "assignee",
+  Position: "position",
+  "Assigned by": "assignedBy",
+  Status: "status",
+  Priority: "priority",
+  "Start date": "startDate",
+  "Due date": "due",
+  "Completed on": "completedOn",
+  "Created on": "reportCreatedOn",
+  Date: "reportDate",
+  Weight: "weight",
+  "Repeat (days)": "reportRepeatDays",
+  People: "employees",
+  Members: "employees",
+  Assigned: "totalTasks",
+  Total: "totalTasks",
+  Tasks: "tasks",
+  Approved: "completed",
+  "In review": "IN_REVIEW",
+  Overdue: "overdue",
+  "Completion %": "completionRate",
+  "On time %": "onTimeRate",
+  "Weighted score %": "weightedScore",
+  Email: "email",
+  Role: "role",
+  Active: "active",
+  Reviewer: "reportReviewer",
+  Decision: "reportDecision",
+  Comment: "comment",
+  Message: "reportMessage",
+  Read: "read",
+  Actor: "name",
+  Action: "reportAction",
+  Entity: "reportEntity",
+  Modules: "modules",
+};
+type ReportPreview = {
+  headers: string[];
+  rows: (string | number)[][];
+  total: number;
+  summary?: Record<(typeof reportSummary)[number][0], number>;
+};
+function ReportExplorer({
+  sources,
+  download,
+}: {
+  sources: string[];
+  download: (url: string, name: string) => Promise<void>;
+}) {
+  const { t, i18n } = useTranslation();
+  const [selection, setSelection] = useState(
+    sources.includes("tasks") ? "tasks" : (sources[0] ?? ""),
+  );
+  const source = sources.includes(selection) ? selection : (sources[0] ?? "");
+  const [layout, setLayout] = useState<"table" | "cards">("table");
+  const [page, setPage] = useState(1);
+  const limit = 20;
+  const report = useQuery<ReportPreview>({
+    enabled: !!source,
+    queryKey: ["report-preview", source, page],
+    queryFn: async () =>
+      (
+        await api.get("/reports/preview", {
+          params: { module: source, page, limit },
+        })
+      ).data,
+  });
+  const headerLabel = (header: string) =>
+    t(reportHeaders[header] ?? header, { defaultValue: header });
+  const formatCell = (header: string, value: string | number) => {
+    if (value === "") return "—";
+    if (["Status", "Priority", "Decision", "Role"].includes(header))
+      return <Badge value={String(value)} />;
+    if (header === "Read") return t(value === "true" ? "read" : "unread");
+    if (
+      ["Date", "Start date", "Due date", "Completed on", "Created on"].includes(
+        header,
+      )
+    ) {
+      return new Date(value).toLocaleString(
+        i18n.language === "km" ? "km-KH" : "en-GB",
+      );
+    }
+    return header.endsWith("%") ? value + "%" : value;
+  };
+  const data = report.data;
+  return (
+    <section className="panel reports-panel">
+      <div className="report-controls">
+        <label>
+          {t("modules")}
+          <select
+            value={source}
+            onChange={(event) => {
+              setSelection(event.target.value);
+              setPage(1);
+            }}
+          >
+            {sources.map((module) => (
+              <option key={module} value={module}>
+                {t(module)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="report-exports" role="group" aria-label={t("export")}>
+          {[
+            ["xlsx", "Excel"],
+            ["csv", "CSV"],
+            ["pdf", "PDF"],
+          ].map(([format, label]) => (
+            <Button
+              key={format}
+              size="sm"
+              variant="outline"
+              disabled={!source}
+              aria-label={`${t("export")} ${label}`}
+              onClick={() =>
+                download(
+                  `/reports/${format}?module=${source}`,
+                  `bgroceries-${source}.${format}`,
+                )
+              }
+            >
+              <Download size={16} /> {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+      {report.isError ? (
+        <div className="report-feedback">
+          <p role="alert">{t("accessError")}</p>
+          <Button size="sm" variant="outline" onClick={() => report.refetch()}>
+            {t("retry")}
+          </Button>
+        </div>
+      ) : report.isLoading ? (
+        <p className="report-feedback" role="status">
+          {t("loading")}
+        </p>
+      ) : data ? (
+        <>
+          <dl className="report-summary">
+            {source !== "tasks" && (
+              <div>
+                <dt>{t("reportRecords")}</dt>
+                <dd>{data.total}</dd>
+              </div>
+            )}
+            {data.summary &&
+              reportSummary.map(([key, label]) => (
+                <div key={key}>
+                  <dt>{t(label)}</dt>
+                  <dd>
+                    {data.summary?.[key]}
+                    {key.endsWith("Rate") || key === "weightedScore" ? "%" : ""}
+                  </dd>
+                </div>
+              ))}
+          </dl>
+          <div className="report-view-controls">
+            <h2>{t(source)}</h2>
+            <div
+              className="status-pills"
+              role="group"
+              aria-label={t("reportView")}
+            >
+              <button
+                aria-pressed={layout === "table"}
+                onClick={() => setLayout("table")}
+              >
+                <List size={16} /> {t("reportTable")}
+              </button>
+              <button
+                aria-pressed={layout === "cards"}
+                onClick={() => setLayout("cards")}
+              >
+                <LayoutDashboard size={16} /> {t("reportCards")}
+              </button>
+            </div>
+          </div>
+          {!data.rows.length ? (
+            <p className="report-feedback">{t("reportNoRecords")}</p>
+          ) : layout === "table" ? (
+            <div
+              className="table-scroll report-table"
+              tabIndex={0}
+              aria-label={t("reportTable")}
+            >
+              <table>
+                <thead>
+                  <tr>
+                    {data.headers.map((column) => (
+                      <th key={column} scope="col">
+                        {headerLabel(column)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((row, index) => (
+                    <tr key={index}>
+                      {data.headers.map((column, columnIndex) => (
+                        <td
+                          key={column}
+                          className={
+                            [
+                              "Description",
+                              "Comment",
+                              "Message",
+                              "Title",
+                            ].includes(column)
+                              ? "report-long-cell"
+                              : undefined
+                          }
+                        >
+                          {formatCell(column, row[columnIndex])}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="report-card-grid">
+              {data.rows.map((row, index) => (
+                <article className="report-record" key={index}>
+                  <h3>{formatCell(data.headers[0], row[0])}</h3>
+                  <dl>
+                    {data.headers.slice(1).map((column, columnIndex) => (
+                      <div key={column}>
+                        <dt>{headerLabel(column)}</dt>
+                        <dd>{formatCell(column, row[columnIndex + 1])}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </article>
+              ))}
+            </div>
+          )}
+          {data.total > limit && (
+            <Pagination
+              page={page}
+              total={data.total}
+              limit={limit}
+              set={setPage}
+            />
+          )}
+        </>
+      ) : (
+        <p className="report-feedback">{t("reportNoRecords")}</p>
+      )}
     </section>
   );
 }
@@ -752,6 +1137,7 @@ function Workspace() {
   }, []);
   const [modal, setModal] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const referenceInput = useRef<HTMLInputElement>(null);
   const boardActive = view === "tasks" && taskLayout === "board";
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
@@ -771,9 +1157,6 @@ function Workspace() {
     ...(can("kpis") ? ["positions", "personal"] : []),
     ...(user.role === "ADMIN" ? ["roles"] : []),
   ];
-  const [report, setReport] = useState(
-    sources.includes("tasks") ? "tasks" : (sources[0] ?? ""),
-  );
   const manager = user.role !== "EMPLOYEE";
   const admin = user.role === "ADMIN";
   const executive = ["ADMIN", "DIRECTOR"].includes(user.role);
@@ -864,13 +1247,27 @@ function Workspace() {
       view === "approvals" ||
       (can("tasks") && !boardActive && ["overview", "tasks"].includes(view)),
   });
-  const notifications = useQuery<any[]>({
+  const notifications = useQuery<{
+    items: {
+      id: string;
+      taskId: string | null;
+      message: string;
+      createdAt: string;
+      read: boolean;
+    }[];
+    total: number;
+    unread: number;
+  }>({
     enabled: can("notifications"),
     queryKey: ["notifications", view === "notifications" ? page : 1],
     queryFn: async () =>
       (
         await api.get("/notifications", {
-          params: { limit: 20, page: view === "notifications" ? page : 1 },
+          params: {
+            includeCounts: 1,
+            limit: 20,
+            page: view === "notifications" ? page : 1,
+          },
         })
       ).data,
     refetchInterval:
@@ -921,9 +1318,7 @@ function Workspace() {
       setToast(errorText(e));
     }
   };
-  const subtitle: Record<string, string> = {
-    overview: "overviewSub",
-    tasks: "tasksSub",
+  const subtitle: Partial<Record<string, string>> = {
     approvals: "approvalsSub",
     employees: "teamSub",
     departments: "departmentsSub",
@@ -933,10 +1328,7 @@ function Workspace() {
     audit: "auditSub",
     settings: "settingsSub",
   };
-  const date = new Date().toLocaleDateString(
-    i18n.language === "km" ? "km-KH" : "en-GB",
-    { weekday: "long", day: "numeric", month: "long", year: "numeric" },
-  );
+  const pageSubtitle = subtitle[view];
   const currentQuery =
     view === "audit"
       ? audit
@@ -953,7 +1345,7 @@ function Workspace() {
                 : undefined;
   const task = detail.data;
   const sideMode = sidebar && !mobile;
-  const hasUnread = notifications.data?.some((notice) => !notice.read);
+  const hasUnread = (notifications.data?.unread ?? 0) > 0;
   const goTo = (key: string) => {
     setMenuOpen(false);
     go(key);
@@ -1162,20 +1554,10 @@ function Workspace() {
       )}
       <div className="main-area">
         <main>
-          <div className="page-heading">
-            <img
-              className="heading-art"
-              src="/brand/3dicons-chart-dynamic-color.png"
-              alt=""
-              width={66}
-              height={66}
-            />
+          <header className="page-heading">
             <div className="heading-copy">
-              <div className="eyebrow">
-                {view === "overview" ? date : t("brandCaption")}
-              </div>
               <h1>{t(view)}</h1>
-              <p>{t(subtitle[view])}</p>
+              {pageSubtitle && <p>{t(pageSubtitle)}</p>}
             </div>
             {manager &&
               can("tasks") &&
@@ -1197,7 +1579,7 @@ function Workspace() {
                 {t("addEmployee")}
               </Button>
             )}
-          </div>
+          </header>
           {currentQuery?.isError ? (
             <div className="error-state">
               <TriangleAlert />
@@ -1373,6 +1755,7 @@ function Workspace() {
                             <tr>
                               {[
                                 "name",
+                                "position",
                                 "totalTasks",
                                 "completed",
                                 "overdue",
@@ -1388,6 +1771,7 @@ function Workspace() {
                               (m: {
                                 id: string;
                                 name: string;
+                                position: string | null;
                                 total: number;
                                 completed: number;
                                 overdue: number;
@@ -1396,6 +1780,9 @@ function Workspace() {
                               }) => (
                                 <tr key={m.id}>
                                   <td>{m.name}</td>
+                                  <td>
+                                    {m.position || t("unassignedPosition")}
+                                  </td>
                                   <td>{m.total}</td>
                                   <td>{m.completed}</td>
                                   <td>{m.overdue}</td>
@@ -1722,102 +2109,86 @@ function Workspace() {
                 </section>
               )}
               {view === "reports" && (
-                <section className="panel reports-panel">
-                  <div className="report-icon">
-                    <FileBarChart size={36} />
-                  </div>
-                  <h2>{t("reportReady")}</h2>
-                  <p>{t("reportsSub")}</p>
-                  <label>
-                    {t("modules")}{" "}
-                    <select
-                      value={report}
-                      onChange={(e) => setReport(e.target.value)}
-                    >
-                      {sources.map((m) => (
-                        <option key={m} value={m}>
-                          {t(m)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="report-options">
-                    {["pdf", "xlsx", "csv"].map((f) => (
-                      <button
-                        key={f}
-                        disabled={!report}
-                        onClick={() =>
-                          download(
-                            "/reports/" + f + "?module=" + report,
-                            "bgroceries-" + report + "." + f,
-                          )
-                        }
-                      >
-                        <FileBarChart size={30} />
-                        <strong>{f.toUpperCase()}</strong>
-                        <span>
-                          {t("export")}
-                          <Download size={16} />
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <small>{t("reportLimit")}</small>
-                </section>
+                <ReportExplorer sources={sources} download={download} />
               )}
               {view === "notifications" && (
                 <section className="panel notification-list">
-                  {notifications.data?.length ? (
-                    notifications.data.map((n) => (
-                      <article key={n.id} className={n.read ? "" : "unread"}>
-                        <span className="stat-icon sage">
-                          <Bell size={20} />
-                        </span>
-                        <div>
-                          <p>{n.message}</p>
-                          <small>
-                            {new Date(n.createdAt).toLocaleString()}
-                          </small>
-                        </div>
-                        {!n.read && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              mutate(
-                                "/notifications/" + n.id + "/read",
-                                {},
-                                "patch",
-                              ).catch(() => {})
-                            }
-                          >
-                            {t("markRead")}
-                          </Button>
-                        )}
-                      </article>
-                    ))
-                  ) : (
-                    <Empty />
-                  )}
-                  <div className="pagination">
-                    <Button
-                      variant="outline"
-                      disabled={page === 1}
-                      onClick={() => setPage(page - 1)}
-                    >
-                      {t("previous")}
-                    </Button>
+                  <div className="panel-heading notification-toolbar">
                     <span>
-                      {t("page")} {page}
+                      {t("unread")}: {notifications.data?.unread ?? 0}
                     </span>
                     <Button
+                      size="sm"
                       variant="outline"
-                      disabled={(notifications.data?.length ?? 0) < 20}
-                      onClick={() => setPage(page + 1)}
+                      disabled={!hasUnread || mutation.isPending}
+                      onClick={() =>
+                        mutate("/notifications/read-all", {}, "patch").catch(
+                          () => {},
+                        )
+                      }
                     >
-                      {t("next")}
+                      <CheckCheck size={16} /> {t("markAllRead")}
                     </Button>
                   </div>
+                  {notifications.data?.items.length ? (
+                    notifications.data.items.map((n) => {
+                      const markRead = () =>
+                        mutate(
+                          "/notifications/" + n.id + "/read",
+                          {},
+                          "patch",
+                        ).catch(() => {});
+                      return (
+                        <article key={n.id} className={n.read ? "" : "unread"}>
+                          <span className="stat-icon sage">
+                            <Bell size={20} />
+                          </span>
+                          {n.taskId ? (
+                            <button
+                              type="button"
+                              className="notification-link"
+                              onClick={() => {
+                                setSelected(n.taskId);
+                                if (!n.read) void markRead();
+                              }}
+                            >
+                              <span>{n.message}</span>
+                              <small>
+                                {new Date(n.createdAt).toLocaleString()} ·{" "}
+                                {t("viewTask")}
+                              </small>
+                            </button>
+                          ) : (
+                            <div>
+                              <p>{n.message}</p>
+                              <small>
+                                {new Date(n.createdAt).toLocaleString()}
+                              </small>
+                            </div>
+                          )}
+                          {!n.read && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={markRead}
+                            >
+                              {t("markRead")}
+                            </Button>
+                          )}
+                        </article>
+                      );
+                    })
+                  ) : (
+                    <p className="notification-empty">{t("noNotifications")}</p>
+                  )}
+                  {(notifications.data?.total ?? 0) > 20 && (
+                    <Pagination
+                      page={page}
+                      total={notifications.data?.total ?? 0}
+                      limit={20}
+                      set={setPage}
+                    />
+                  )}
                 </section>
               )}
               {view === "audit" && (
@@ -2054,6 +2425,7 @@ function Workspace() {
       {modal === "task" && (
         <Modal title={t("newTask")} onClose={() => setModal(null)}>
           <DataForm
+            submit="newTask"
             fields={[
               { name: "title", label: "title", required: true },
               { name: "description", label: "description", type: "textarea" },
@@ -2078,6 +2450,12 @@ function Workspace() {
                       label: u.name + " · " + d.name,
                     })),
                   ) ?? [],
+              },
+              {
+                name: "startAt",
+                label: "startDate",
+                type: "datetime-local",
+                required: true,
               },
               {
                 name: "dueAt",
@@ -2110,17 +2488,44 @@ function Workspace() {
                 max: 365,
               },
             ]}
-            onSave={(data) =>
-              save("/tasks", {
+            onSave={async (data) => {
+              const startAt = new Date(data.startAt);
+              const dueAt = new Date(data.dueAt);
+              if (dueAt < startAt) throw t("dueBeforeStart");
+              const payload = {
                 ...data,
-                dueAt: new Date(data.dueAt).toISOString(),
+                startAt: startAt.toISOString(),
+                dueAt: dueAt.toISOString(),
                 weight: Number(data.weight),
                 recurrenceDays: data.recurrenceDays
                   ? Number(data.recurrenceDays)
                   : null,
-              })
-            }
-          />
+              };
+              const file = referenceInput.current?.files?.[0];
+              if (!file) return save("/tasks", payload);
+              if (file.size > attachmentLimitMb * 1024 * 1024) {
+                throw t("fileTooLarge", { limit: attachmentLimitMb });
+              }
+              const form = new FormData();
+              form.append("task", JSON.stringify(payload));
+              form.append("file", file);
+              await save("/tasks", form);
+            }}
+          >
+            <label className="task-reference-field">
+              <span>
+                <Paperclip size={16} /> {t("referenceFile")}
+              </span>
+              <input
+                ref={referenceInput}
+                type="file"
+                accept={attachmentTypes}
+              />
+              <small>
+                {t("attachmentFormats", { limit: attachmentLimitMb })}
+              </small>
+            </label>
+          </DataForm>
         </Modal>
       )}
       {selected && (
@@ -2145,10 +2550,22 @@ function Workspace() {
               <dl>
                 <dt>{t("assignee")}</dt>
                 <dd>{task.assignee.name}</dd>
+                <dt>{t("assignedBy")}</dt>
+                <dd>{task.creator?.name ?? "—"}</dd>
                 <dt>{t("department")}</dt>
                 <dd>{task.department.name}</dd>
+                <dt>{t("startDate")}</dt>
+                <dd>
+                  {task.startAt ? new Date(task.startAt).toLocaleString() : "—"}
+                </dd>
                 <dt>{t("due")}</dt>
                 <dd>{new Date(task.dueAt).toLocaleString()}</dd>
+                <dt>{t("completedOn")}</dt>
+                <dd>
+                  {task.completedAt
+                    ? new Date(task.completedAt).toLocaleString()
+                    : t("notCompleted")}
+                </dd>
                 <dt>{t("weight")}</dt>
                 <dd>{task.weight}</dd>
               </dl>
@@ -2244,28 +2661,21 @@ function Workspace() {
                 <p>{t("noDecision")}</p>
               )}
               <h3>{t("attachments")}</h3>
-              {task.attachments?.map((a) => (
-                <button
-                  className="attachment"
-                  key={a.id}
-                  onClick={() => download("/attachments/" + a.id, a.name)}
-                >
-                  <Paperclip size={16} />
-                  {a.name}
-                  <Download size={16} />
-                </button>
-              ))}
+              <TaskAttachments
+                key={task.id}
+                files={task.attachments}
+                download={download}
+              />
               {can("tasks") && (
                 <label className="upload-label">
                   <Paperclip size={17} />
                   {t("upload")}
                   <small>
-                    PDF, PNG, JPEG ·{" "}
-                    {import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ? 4 : 10} MB
+                    {t("attachmentFormats", { limit: attachmentLimitMb })}
                   </small>
                   <input
                     type="file"
-                    accept="application/pdf,image/png,image/jpeg"
+                    accept={attachmentTypes}
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
                       if (!f) return;

@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import type { User } from "@prisma/client";
 import { db, env } from "../config/index.js";
 import { ensure } from "../utils/errors.js";
+import { sendTelegramAlert } from "./telegram.js";
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 import { access } from "../modules/roles/access.js";
@@ -32,15 +33,39 @@ export async function login(email: string, password: string) {
     "Invalid email or password",
   );
   const refresh = randomBytes(48).toString("hex");
+  const time = new Date();
   await db.session.create({
     data: {
       tokenHash: hashToken(refresh),
       familyId: randomUUID(),
       userId: u.id,
-      expiresAt: new Date(Date.now() + 7 * 86400000),
+      expiresAt: new Date(time.getTime() + 7 * 86400000),
     },
   });
-  return { user: await publicUser(u), accessToken: accessToken(u), refresh };
+  const user = await publicUser(u);
+  await sendTelegramAlert({
+    name: u.name,
+    status: "Logged in",
+    time,
+    kind: "New",
+  });
+  return { user, accessToken: accessToken(u), refresh };
+}
+export async function logout(token: string) {
+  const time = new Date();
+  const [session] = await db.session.updateManyAndReturn({
+    where: { tokenHash: hashToken(token), revokedAt: null },
+    data: { revokedAt: time },
+    select: { expiresAt: true, user: { select: { name: true } } },
+  });
+  if (session && session.expiresAt > time) {
+    await sendTelegramAlert({
+      name: session.user.name,
+      status: "Logged out",
+      time,
+      kind: "New",
+    });
+  }
 }
 export async function rotate(token: string) {
   const old = await db.session.findUnique({

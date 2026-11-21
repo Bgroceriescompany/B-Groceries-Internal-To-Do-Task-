@@ -1,16 +1,15 @@
 import type { RequestHandler } from "express";
 import { z } from "zod";
-import argon2 from "argon2";
 import { db } from "../../config/index.js";
-import { pageInput, taskInput, userInput } from "../../validators/index.js";
+import { pageInput, taskInput } from "../../validators/index.js";
 import {
   taskScope,
   taskInclude,
   taskRepository,
 } from "../../repositories/tasks.js";
 import { createTask, transition } from "../../services/tasks.js";
-import { calculateKpis } from "../../services/kpis.js";
-import { ensure } from "../../utils/errors.js";
+import { ensure, HttpError } from "../../utils/errors.js";
+import { validatedAttachment } from "./uploads.js";
 const id = (value: unknown) => z.string().uuid().parse(value);
 export const listTasks: RequestHandler = async (req, res) => {
   const q = pageInput.parse({
@@ -52,7 +51,21 @@ export const getTask: RequestHandler = async (req, res) => {
   res.json(task);
 };
 export const addTask: RequestHandler = async (req, res) => {
-  res.status(201).json(await createTask(taskInput.parse(req.body), req.user));
+  let payload: unknown = req.body;
+  if (req.is("multipart/form-data")) {
+    const task = z.string().parse(req.body.task);
+    try {
+      payload = JSON.parse(task);
+    } catch {
+      throw new HttpError(400, "The task field must contain valid JSON");
+    }
+  }
+  const input = taskInput.parse(payload);
+  const reference = req.file && {
+    ...validatedAttachment(req.file),
+    contents: Uint8Array.from(req.file.buffer),
+  };
+  res.status(201).json(await createTask(input, req.user, reference));
 };
 export const changeTask: RequestHandler = async (req, res) => {
   const data = z
