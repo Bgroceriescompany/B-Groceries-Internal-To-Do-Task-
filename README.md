@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # B’GROCERIES Performance & Accountability
 
 A React.js + TypeScript frontend connected to an Express.js REST API, PostgreSQL, Prisma and Redis. All dashboard figures come from stored task records. The only bootstrap data is the Operations department and an administrator; business records start empty.
@@ -209,3 +210,6 @@ For the running Docker stack, `npm run test:docker` creates a separate `bgroceri
 - API and database health checks passed. BullMQ completed maintenance jobs with no failed jobs at verification.
 - A fresh database dump was restored into the separate `bgroceries_recovery_check_20261121` database and the bootstrap administrator record verified. The running application database was not replaced.
 - Browser checks verified sign-in, authenticated task forms and Khmer/English switching.
+=======
+# B-Groceries-Internal-To-Do-Task-
+>>>>>>> 759f72a5c612cfa257f70d79e7a93d802224dcfc
