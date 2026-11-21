@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bgroceries}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-bgroceries}
+    volumes: [pgdata:/var/lib/postgresql]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  redis:
+    image: redis:8-alpine
+    command: [redis-server, --appendonly, 'yes']
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  migrate:
+    build: {context: ., dockerfile: backend/Dockerfile}
+    environment: &api-env
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bgroceries}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bgroceries}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      NODE_ENV: ${NODE_ENV:-development}
+      SEED_EMAIL: ${SEED_EMAIL:-admin@bgroceries.local}
+      SEED_PASSWORD: ${SEED_PASSWORD:?Set SEED_PASSWORD in .env}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-noreply@example.com}
+    command: [sh, -c, 'npm run migrate && npm run seed']
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    build: {context: ., dockerfile: backend/Dockerfile}
+    environment: *api-env
+    volumes: [uploads:/app/backend/uploads]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, 'fetch("http://localhost:4000/health").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+  worker:
+    build: {context: ., dockerfile: backend/Dockerfile}
+    environment: *api-env
+    command: [node, dist/src/jobs/worker.js]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+  frontend:
+    build: {context: ., dockerfile: frontend/Dockerfile}
+    ports: ['127.0.0.1:8080:80']
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+  https:
+    image: caddy:2-alpine
+    profiles: [production]
+    environment: {APP_DOMAIN: '${APP_DOMAIN}'}
+    ports: ['80:80', '443:443']
+    volumes: ['./ops/Caddyfile:/etc/caddy/Caddyfile:ro', caddydata:/data, caddyconfig:/config]
+    depends_on: [frontend]
+    restart: unless-stopped
+  backup:
+    image: postgres:18-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-bgroceries}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-bgroceries}
+    volumes: ['./ops/backup.sh:/backup.sh:ro', './backups:/backups', 'uploads:/uploads:ro']
+    entrypoint: [sh, /backup.sh]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    restart: unless-stopped
+volumes:
+  pgdata:
+  redisdata:
+  uploads:
+  caddydata:
+  caddyconfig:

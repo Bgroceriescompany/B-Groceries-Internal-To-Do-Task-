@@ -1,0 +1,138 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "postgresql"
+}
+enum Role {
+ ADMIN
+ DIRECTOR
+ MANAGER
+ EMPLOYEE
+}
+enum Status {
+ TODO
+ IN_PROGRESS
+ IN_REVIEW
+ COMPLETED
+ REJECTED
+}
+model Department {
+ id String @id @default(uuid()) @db.Uuid
+ name String @unique
+ users User[]
+ tasks Task[]
+ createdAt DateTime @default(now())
+}
+model User {
+ id String @id @default(uuid()) @db.Uuid
+ email String @unique
+ name String
+ mustChangePassword Boolean @default(false)
+ credentialVersion Int @default(0)
+ position String?
+ passwordHash String
+ role Role @default(EMPLOYEE)
+ active Boolean @default(true)
+ departmentId String? @db.Uuid
+ department Department? @relation(fields: [departmentId], references: [id])
+ tasks Task[] @relation("Assignee")
+ createdTasks Task[] @relation("Creator")
+ approvals Approval[]
+ sessions Session[]
+ notifications Notification[]
+ audits Audit[]
+ createdAt DateTime @default(now())
+ @@index([departmentId, active])
+}
+model RolePolicy {
+ role Role @id
+ modules String[]
+}
+model Session {
+ id String @id @default(uuid()) @db.Uuid
+ tokenHash String @unique
+ familyId String @db.Uuid
+ userId String @db.Uuid
+ user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+ expiresAt DateTime
+ revokedAt DateTime?
+ @@index([familyId])
+}
+model Task {
+ id String @id @default(uuid()) @db.Uuid
+ title String
+ description String @default("")
+ priority String @default("MEDIUM")
+ status Status @default(TODO)
+ dueAt DateTime
+ completedAt DateTime?
+ overdueNotified Boolean @default(false)
+ reminderSent Boolean @default(false)
+ recurrenceDays Int?
+ parentId String? @unique @db.Uuid
+ parent Task? @relation("Recurrence", fields:[parentId], references:[id], onDelete:SetNull)
+ child Task? @relation("Recurrence")
+ weight Float @default(1)
+ assigneeId String @db.Uuid
+ assignee User @relation("Assignee",fields:[assigneeId],references:[id])
+ creatorId String @db.Uuid
+ creator User @relation("Creator",fields:[creatorId],references:[id])
+ departmentId String @db.Uuid
+ department Department @relation(fields:[departmentId],references:[id])
+ approvals Approval[]
+ history TaskHistory[]
+ attachments Attachment[]
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([departmentId,status,dueAt])
+ @@index([assigneeId,status])
+}
+model Approval {
+ id String @id @default(uuid()) @db.Uuid
+ taskId String @db.Uuid
+ task Task @relation(fields:[taskId],references:[id],onDelete:Cascade)
+ reviewerId String @db.Uuid
+ reviewer User @relation(fields:[reviewerId],references:[id])
+ decision String
+ comment String
+ createdAt DateTime @default(now())
+}
+model TaskHistory {
+ id String @id @default(uuid()) @db.Uuid
+ taskId String @db.Uuid
+ task Task @relation(fields:[taskId],references:[id],onDelete:Cascade)
+ actorId String @db.Uuid
+ action String
+ createdAt DateTime @default(now())
+ @@index([taskId,createdAt])
+}
+model Attachment {
+ id String @id @default(uuid()) @db.Uuid
+ taskId String @db.Uuid
+ task Task @relation(fields:[taskId],references:[id],onDelete:Cascade)
+ name String
+ path String
+ mime String
+ size Int
+ createdAt DateTime @default(now())
+}
+model Notification {
+ id String @id @default(uuid()) @db.Uuid
+ userId String @db.Uuid
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ message String
+ read Boolean @default(false)
+ emailedAt DateTime?
+ createdAt DateTime @default(now())
+ @@index([userId,read,createdAt])
+}
+model Audit {
+ id String @id @default(uuid()) @db.Uuid
+ actorId String @db.Uuid
+ actor User @relation(fields:[actorId],references:[id])
+ action String
+ entityId String
+ createdAt DateTime @default(now())
+ @@index([createdAt])
+}

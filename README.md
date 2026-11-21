@@ -1,0 +1,211 @@
+# B’GROCERIES Performance & Accountability
+
+A React.js + TypeScript frontend connected to an Express.js REST API, PostgreSQL, Prisma and Redis. All dashboard figures come from stored task records. The only bootstrap data is the Operations department and an administrator; business records start empty.
+
+Go to [How to use the system](#how-to-use-the-system) for account setup, the task and approval workflow, KPI tracking, and reports.
+
+## Run with Docker
+
+Install Docker Desktop with Linux containers. From this directory:
+
+```powershell
+node ops/init-env.mjs
+# Skip the command above if .env already exists.
+docker compose up -d --build
+```
+
+Open http://localhost:8080. Sign in with `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`. The credentials are randomly generated; there is no shared default password. This workspace has already been initialized. Seeding is idempotent and never overwrites an existing password. Change the password through Settings after first sign-in; changing the environment seed password alone does not reset an existing account.
+
+API documentation: http://localhost:8080/api/docs. OpenAPI JSON: http://localhost:8080/api/openapi.json.
+
+```powershell
+docker compose ps
+docker compose logs --tail 100 api worker
+docker compose down
+```
+
+`down` preserves database, Redis and attachment volumes. Never use `down -v` on a deployment whose records must be retained.
+
+## Use Supabase PostgreSQL
+
+Use a fresh Supabase project for a new installation. Express connects to Supabase over PostgreSQL, and Prisma creates its tables in the dedicated `bgroceries` schema. Redis, authentication, and attachment storage continue to run through this application. The schema should stay outside the Supabase Data API's exposed schemas. See the [Supabase Prisma setup guide](https://supabase.com/docs/guides/database/prisma).
+
+1. In the Supabase project dashboard, select **Connect → Session pooler**. Use the PostgreSQL URL on port 5432. The session pooler supports IPv4, including hosts that cannot reach the direct IPv6 endpoint. See [Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres).
+2. In the root `.env`, set `SUPABASE_DATABASE_URL` to the URL, replacing the password placeholder with the database password. URL-encode special characters in the password. Set `sslmode=verify-full` and `schema=bgroceries` in the query string. An example with placeholders follows:
+
+   ```dotenv
+   SUPABASE_DATABASE_URL="postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=verify-full&schema=bgroceries"
+   ```
+
+   If the endpoint requires a project CA certificate, download it from **Database Settings → SSL Configuration**, save it as `ops/certs/supabase-ca.crt`, and append `&sslrootcert=/run/bgroceries-certs/supabase-ca.crt` to the URL. See [Supabase SSL settings](https://supabase.com/docs/guides/platform/ssl-enforcement).
+
+3. Start the Supabase configuration from the repository directory:
+
+   ```powershell
+   docker compose -f compose.yaml -f compose.supabase.yaml up -d --build
+   docker compose -f compose.yaml -f compose.supabase.yaml ps -a
+   ```
+
+   The migrate service applies Prisma migrations and seeds the Operations department and administrator. That service should exit with code 0. Open [the local app](http://localhost:8080/) and sign in with `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`.
+
+This setup starts with fresh application records. Previous accounts, tasks, and approvals stay in the local PostgreSQL volume. To return to those records, run `docker compose up -d` without the Supabase override. The override leaves the local backup service out of the Supabase configuration. Database backups are managed through the Supabase project, while uploaded files remain in the Docker uploads volume and need a separate backup.
+
+## Frontend and backend
+
+- React.js, TypeScript, Vite, Tailwind CSS, a shadcn-style Radix/CVA Button, Lucide icons, TanStack Query, Zustand, React Hook Form + Zod, Recharts, i18next and Axios.
+- Node.js 26 Active LTS, Express 5, TypeScript, Prisma 7 with the PostgreSQL driver adapter, PostgreSQL 18, BullMQ and Redis 8.
+- Argon2id password hashes, 15-minute JWT access tokens, seven-day refresh sessions, hashed refresh tokens, atomic rotation and family revocation on reuse. Access tokens stay in browser memory; refresh tokens use an HttpOnly, SameSite=Strict cookie and Secure in production.
+- Role checks and database query scopes are enforced by the API. Sensitive actions use transactions with audit entries. Files are size-limited PDF/PNG/JPEG uploads, checked against magic bytes, stored under generated names and downloaded through authenticated, scoped endpoints.
+- Helmet, explicit CORS allowlist, request validation, bounded pagination and rate limiting, centralized errors, Pino logs with credential redaction, Swagger/OpenAPI and authenticated Socket.IO rooms.
+- PDF exports embed Noto Sans Khmer; Excel and CSV also preserve Khmer text. Reports are limited to 10,000 permitted records per download. CSV values that could trigger spreadsheet formulas are escaped.
+
+Feature controllers live in `backend/src/modules/`; shared services, repositories, routes, validation, middleware and configuration have separate directories. Prisma migrations and an idempotent seed are in `backend/prisma/`. The API and background worker are separate processes. Nginx serves the compiled frontend and proxies `/api` and `/socket.io`.
+
+## How to use the system
+
+The day-to-day flow is **set up departments and people → assign work → submit for review → approve or request changes → track KPIs and export reports**.
+
+### 1. Set up your team
+
+1. Sign in as an administrator. Open **Departments → Add department** to create the departments you need.
+2. Open **Team members → Add team member**. Enter the person's name, email, job position, department, and access role. The job position is their work title, such as Cashier. The access role determines what they can do in the system.
+3. Save and share the generated temporary password privately with the new team member. The creation dialog displays it once.
+4. The team member signs in with their email and temporary password. They enter the temporary password again, choose and confirm a new password of at least 12 characters, then sign in with the new password.
+5. Use **Team members → Manage roles** to choose which modules directors, managers, and employees can open. Use the member's action buttons to edit their position, department, or role, or to enable or disable access. Team members shows the job position beneath each person's name and the access role in its own column.
+
+| Access role            | Typical responsibilities                                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Administrator**      | Manage accounts, module access, and departments. Assign and review tasks across the organization. Access reports and the audit log. |
+| **Director**           | Manage departments and assign or review tasks across the organization. Use reports and the audit log where enabled.                 |
+| **Department Manager** | Assign and review work for their department. See their department's records.                                                        |
+| **Employee**           | Start and submit their own assigned tasks. View their own task records and KPIs through enabled modules.                            |
+
+Module settings determine which pages appear. Record access still follows the user's role and department. Administrators retain access to all modules.
+
+### 2. Create and assign a task
+
+1. Open **Tasks → Create task**. Enter a title and describe what the assignee should deliver.
+2. Choose the department and an active assignee in that department. Set the due date, priority, and KPI weight. For repeating work, enter the recurrence interval in days.
+3. Save. The task starts in **To do** and the assignee receives an in-app notification. An unread indicator appears in navigation when the user has unread notices. The **Notifications** page lists notices and lets users mark them read.
+
+### 3. Complete and submit assigned work
+
+1. Open **Tasks** and choose **Table** for a searchable list or **Board** to see cards grouped by status. Search by task title in either view. The table also offers status filters.
+2. Select the task. The popup shows the description, assignee, department, deadline, priority, KPI weight, attachments, review decisions, and history.
+3. Select **Start work** to move it to **In progress**. Attach supporting files if needed. Accepted files are PDF, PNG, and JPEG up to 10 MB each.
+4. Select **Submit for review**. The task moves to **In review**, and the system notifies other active administrators and directors, along with active managers in that department.
+
+### 4. Review work and find past approvals
+
+1. Open **Approvals → In review**. Select the task, check the work and evidence, and enter a comment when useful. Reviewers can also open the task from **Tasks → Board → In review**.
+2. Select **Approve** to complete the task or **Request changes** to send it back. A manager, director, or administrator must review another person's work within their allowed scope. The system records the reviewer, decision, time, and any comment, and notifies the assignee.
+3. After **Changes requested**, the assignee opens the task, checks the review comment, starts work again, and resubmits for review.
+4. To find completed work later, open **Approvals → Approved**, search by task title, and reopen the task to see its decisions, attachments, and history. Use **Changes requested** to find tasks currently awaiting corrections.
+
+| Task status           | What happens next                                               |
+| --------------------- | --------------------------------------------------------------- |
+| **To do**             | The assignee starts work.                                       |
+| **In progress**       | The assignee submits work for review.                           |
+| **In review**         | An independent reviewer approves or requests changes.           |
+| **Changes requested** | The assignee revises and resubmits.                             |
+| **Approved**          | The task counts as complete and remains available in Approvals. |
+
+For recurring tasks, the worker creates the next occurrence after approval. Its due date is the recurrence interval after the later of the original due date and the approval time.
+
+### 5. Track performance and export reports
+
+- **Overview** summarizes visible work, deadlines, statuses, and department performance.
+- **Performance → KPI by position** groups visible work by employees' current job titles. Existing accounts without a title appear under **Position unassigned**.
+- **Performance → My KPI** shows the signed-in user's assigned workload, approvals, overdue tasks, on-time rate, and weighted score. Performance also includes an employee breakdown.
+- **Departments** summarizes staffing and task results for visible departments.
+- **Reports** lets you select a module and export **PDF**, **XLSX**, or **CSV**. Available sources include Overview, Tasks, Approvals, Performance, KPI by position, My KPI, Departments, Team members, Notifications, and Audit log. Administrators can also export role permissions. Reports require access to the selected module.
+- **Audit log** shows recorded account and task activity for administrators and directors with access.
+
+| KPI                    | Calculation                                                              |
+| ---------------------- | ------------------------------------------------------------------------ |
+| **Completion rate**    | Approved tasks ÷ all visible tasks × 100                                 |
+| **On-time completion** | Tasks approved by their deadline ÷ all approved tasks × 100              |
+| **Weighted score**     | Total weight of approved tasks ÷ total weight of all visible tasks × 100 |
+| **Overdue**            | Tasks past their deadline that are still awaiting completion             |
+
+Rates round to whole percentages. A calculation with a zero denominator returns 0%. The approval timestamp determines whether a completed task was on time.
+
+### 6. Personalize your workspace
+
+Open **Settings** to select **Header** or **Sidebar** navigation, choose **Light** or **Dark**, or change your password. Use **EN / ខ្មែរ** in the navigation controls to switch between English and Khmer. Layout, appearance, and language preferences are stored in the current browser.
+
+## Scheduled work and email
+
+The BullMQ worker schedules maintenance every minute. It marks due-soon (within 24 hours) and overdue notifications with transactional claims, creates recurring tasks under a unique parent constraint, and sends pending notifications through SMTP if configured. Failed jobs retry with exponential backoff. Real-time API assignment/review notifications use private Socket.IO rooms; scheduled notifications are also picked up by the UI's 30-second polling.
+
+Set `SMTP_HOST`, `SMTP_PORT`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `MAIL_FROM` in `.env`, then recreate the worker. Without an SMTP host, in-app notifications still work. Email delivery is at least once: a crash after SMTP acceptance and before database acknowledgement can produce a duplicate. Real SMTP delivery requires your provider and credentials and is not covered by the automated tests.
+
+## Development and tests
+
+Use Node.js 26 for parity with Docker. The machine's preinstalled Node 24 can compile the project, but the container runtime is the requested Active LTS. Release schedule: https://github.com/nodejs/Release/blob/main/schedule.json.
+
+```powershell
+npm ci
+Copy-Item backend/.env.example backend/.env
+# Configure DATABASE_URL, JWT_SECRET and the other backend settings.
+npm run generate -w backend
+npm run migrate -w backend
+npm run seed -w backend
+npm run dev
+# In another terminal:
+npm run dev:frontend
+# With Redis configured, in another terminal:
+npm run worker -w backend
+```
+
+For Windows machines with PostgreSQL 18 installed, `node ops/local-db.mjs` creates an isolated cluster under ignored `.local/`, bound to 127.0.0.1:55432. It creates development and test databases and writes `backend/.env` only if absent. It does not modify an existing PostgreSQL service or its databases. `PG_BIN` can point to another installation. This local backend environment is independent of the root Docker environment and may have different generated credentials.
+
+```powershell
+npm run build
+npm test
+npm run test:integration
+npm audit
+```
+
+`npm test` runs pure KPI tests and explicitly skips database tests unless enabled. `npm run test:integration` loads `backend/.env`, applies migrations to the separate `bgroceries_test` database, then runs the full suite. The test database must already exist; the Windows helper creates it. Integration tests refuse database names without a `_test` suffix and clean up only records created by that run. Coverage includes authentication, validation, origin rejection, RBAC, tenant isolation, transitions, approvals, KPI results, exports, upload authorization, refresh reuse, deactivation, scheduled-job idempotence and authenticated Socket.IO delivery.
+
+## Production HTTPS
+
+Point DNS at the deployment host. In `.env`, set `APP_DOMAIN` to the real hostname, `CORS_ORIGINS=https://your-domain`, and `NODE_ENV=production`. Use strong generated secrets and configure SMTP as needed.
+
+```powershell
+docker compose --profile production up -d --build
+```
+
+Caddy obtains and renews HTTPS certificates on ports 80/443 and proxies to Nginx. PostgreSQL, Redis and the API are reachable only on the Compose network; the development frontend port is bound to loopback. Back up `.env` through your secret-management process. The production HTTPS path requires a real domain and has not been verified against public DNS in this workspace.
+
+## Backup and recovery
+
+The backup service writes a PostgreSQL custom-format dump and a matching attachment archive to ignored `backups/` at startup and every 24 hours, retaining 14 days. The Redis queue uses append-only persistence; recurring schedulers are registered idempotently when the worker starts. Copy backups off the host and monitor backup logs. Local copies alone do not protect against host loss.
+
+To restore, stop writers (`api` and `worker`) and take a fresh safety backup. Restore into a **new empty database** first, verify it, and then change `POSTGRES_DB`/`DATABASE_URL` to point at it. Do not overwrite the only copy of live records. Example commands below use a fresh database named `bgroceries_recovered`:
+
+```powershell
+docker compose stop api worker
+docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" bgroceries_recovered'
+# Replace the filename below with the selected dump.
+docker compose cp ./backups/database-TIMESTAMP.dump postgres:/tmp/recovery.dump
+docker compose exec postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d bgroceries_recovered --no-owner --exit-on-error /tmp/recovery.dump'
+```
+
+For a recovery rehearsal, restore attachments to a separate fresh Docker volume from the matching `uploads-TIMESTAMP.tar.gz` and mount it at `/app/backend/uploads`. Attachments use generated relative paths, so they are portable. Update Compose to select the recovered database and attachment volume, start `api`/`worker`/`frontend`, verify sign-in, task counts, file downloads and reports, then route traffic to the verified recovery. Preserve the original database and volume until the recovery has been accepted. Backups of database and uploads are taken consecutively; pause writers when a strict point-in-time pair is needed. See `ops/backup.sh` for retention and scheduling.
+
+## Verification boundaries
+
+Automated tests exercise actual PostgreSQL records. Builds target TypeScript and Vite; Docker runs Node 26. Live SMTP delivery and public-domain HTTPS require deployment-specific configuration. The business rules in the user guide describe the current implementation. No external integration or business KPI source beyond task records was supplied.
+
+For the running Docker stack, `npm run test:docker` creates a separate `bgroceries_test` database, applies migrations, and runs the same full suite inside the Node 26 API container.
+
+## Verified in this workspace
+
+- TypeScript backend and Vite frontend builds passed locally and in Docker.
+- The Docker suite passed all 25 tests on Node 26, including PostgreSQL integration tests and Socket.IO delivery.
+- Dependency audit reported zero known vulnerabilities at installation time (21 November 2026).
+- API and database health checks passed. BullMQ completed maintenance jobs with no failed jobs at verification.
+- A fresh database dump was restored into the separate `bgroceries_recovery_check_20261121` database and the bootstrap administrator record verified. The running application database was not replaced.
+- Browser checks verified sign-in, authenticated task forms and Khmer/English switching.

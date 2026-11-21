@@ -1,0 +1,29 @@
+{
+  "name": "bgroceries-performance",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run build -w backend && npm run build -w frontend",
+    "test": "npm run test -w backend",
+    "dev": "npm run dev -w backend",
+    "test:integration": "node ops/test-integration.mjs",
+    "dev:frontend": "npm run dev -w frontend",
+    "format": "prettier --write backend/src backend/prisma frontend/src frontend/vite.config.ts ops/*.mjs",
+    "test:docker": "node ops/test-docker.mjs"
+  },
+  "overrides": {
+    "uuid": "$uuid",
+    "effect": "$effect"
+  },
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "devDependencies": {
+    "uuid": "11.1.1",
+    "prettier": "^3.6.2",
+    "effect": "3.22.5"
+  }
+}

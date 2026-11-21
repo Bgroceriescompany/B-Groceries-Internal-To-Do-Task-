@@ -1,0 +1,22 @@
+services:
+  postgres:
+    profiles: [local-postgres]
+  backup:
+    profiles: [local-postgres]
+  migrate:
+    environment:
+      DATABASE_URL: ${SUPABASE_DATABASE_URL:?Set SUPABASE_DATABASE_URL in the root .env}
+    volumes:
+      - ./ops/certs:/run/bgroceries-certs:ro
+    depends_on: !reset {}
+    command: [sh, -c, 'node scripts/check-supabase.mjs && npm run migrate && npm run seed']
+  api:
+    environment:
+      DATABASE_URL: ${SUPABASE_DATABASE_URL:?Set SUPABASE_DATABASE_URL in the root .env}
+    volumes:
+      - ./ops/certs:/run/bgroceries-certs:ro
+  worker:
+    environment:
+      DATABASE_URL: ${SUPABASE_DATABASE_URL:?Set SUPABASE_DATABASE_URL in the root .env}
+    volumes:
+      - ./ops/certs:/run/bgroceries-certs:ro

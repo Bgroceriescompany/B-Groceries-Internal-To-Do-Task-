@@ -1,0 +1,257 @@
+const paths: Record<string, any> = {};
+const endpoints = [
+  ["post", "/auth/login", "Sign in", "Login"],
+  ["post", "/auth/refresh", "Rotate refresh cookie"],
+  ["post", "/auth/logout", "Sign out"],
+  ["get", "/auth/me", "Current user"],
+  ["post", "/auth/password", "Change password", "Password"],
+  ["get", "/tasks", "List scoped tasks"],
+  ["post", "/tasks", "Assign task", "TaskInput"],
+  ["get", "/tasks/{id}", "Task details"],
+  ["patch", "/tasks/{id}/status", "Work or review task", "Transition"],
+  ["post", "/tasks/{id}/attachments", "Upload PDF PNG JPEG"],
+  ["get", "/attachments/{id}", "Download authorized file"],
+  ["get", "/departments", "List departments"],
+  ["post", "/departments", "Create department", "DepartmentInput"],
+  ["get", "/users", "List team members"],
+  ["get", "/employees", "List employees"],
+  [
+    "post",
+    "/users",
+    "Create user and return one-time display of temporary password",
+    "UserInput",
+  ],
+  ["patch", "/users/{id}", "Change access", "UserAccess"],
+  ["get", "/assignment", "Department and assignee options"],
+  ["put", "/roles/{role}", "Set modules available to a role", "RoleModules"],
+  ["get", "/roles", "Role permissions"],
+  ["get", "/dashboards", "Live statistics"],
+  ["get", "/kpis", "Live KPIs"],
+  ["get", "/approvals", "Awaiting review"],
+  ["get", "/notifications", "List notifications"],
+  ["patch", "/notifications/{id}/read", "Mark read"],
+  ["get", "/audit", "Audit trail"],
+  ["get", "/reports/{format}", "Export CSV XLSX PDF"],
+];
+for (const [method, path, summary, schema] of endpoints) {
+  const parameters: any[] = [];
+  if (path.includes("{role}"))
+    parameters.push({
+      in: "path",
+      name: "role",
+      required: true,
+      schema: { type: "string", enum: ["DIRECTOR", "MANAGER", "EMPLOYEE"] },
+    });
+  if (path.includes("{format}"))
+    parameters.push({
+      in: "query",
+      name: "module",
+      schema: {
+        type: "string",
+        enum: [
+          "tasks",
+          "approvals",
+          "overview",
+          "kpis",
+          "positions",
+          "personal",
+          "departments",
+          "employees",
+          "notifications",
+          "audit",
+          "roles",
+        ],
+      },
+    });
+  if (path.includes("{id}"))
+    parameters.push({
+      in: "path",
+      name: "id",
+      required: true,
+      schema: { type: "string", format: "uuid" },
+    });
+  if (path.includes("{format}"))
+    parameters.push({
+      in: "path",
+      name: "format",
+      required: true,
+      schema: { type: "string", enum: ["csv", "xlsx", "pdf"] },
+    });
+  if (
+    method === "get" &&
+    [
+      "/tasks",
+      "/users",
+      "/employees",
+      "/audit",
+      "/notifications",
+      "/approvals",
+    ].includes(path)
+  )
+    for (const name of [
+      "page",
+      "limit",
+      "search",
+      "status",
+      "departmentId",
+      "sort",
+      "order",
+    ])
+      parameters.push({
+        in: "query",
+        name,
+        schema: {
+          type: ["page", "limit"].includes(name) ? "integer" : "string",
+        },
+      });
+  const entry: any = {
+    summary,
+    security:
+      path.startsWith("/auth/") &&
+      !["/auth/me", "/auth/password"].includes(path)
+        ? []
+        : [{ bearerAuth: [] }],
+    parameters,
+    responses: {
+      200: { description: "Success" },
+      201: { description: "Created" },
+      400: { description: "Invalid request" },
+      401: { description: "Sign in required" },
+      403: { description: "Permission denied" },
+      404: { description: "Not found" },
+      409: { description: "Conflict" },
+    },
+  };
+  if (schema)
+    entry.requestBody = {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/" + schema },
+        },
+      },
+    };
+  if (path.endsWith("/attachments"))
+    entry.requestBody = {
+      required: true,
+      content: {
+        "multipart/form-data": {
+          schema: {
+            type: "object",
+            required: ["file"],
+            properties: { file: { type: "string", format: "binary" } },
+          },
+        },
+      },
+    };
+  (paths[path] ??= {})[method] = entry;
+}
+const str = { type: "string" },
+  uuid = { type: "string", format: "uuid" },
+  role = { type: "string", enum: ["ADMIN", "DIRECTOR", "MANAGER", "EMPLOYEE"] };
+export const openapi = {
+  openapi: "3.0.3",
+  info: {
+    title: "Bgroceries Performance API",
+    version: "1.0.0",
+    description:
+      "15 minute bearer tokens. Rotating HttpOnly refresh cookie. Manager access scoped to department. No self approval. page/limit pagination; task filters: search/status/departmentId/sort/order.",
+  },
+  servers: [{ url: "/api" }],
+  paths,
+  components: {
+    securitySchemes: {
+      bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+    },
+    schemas: {
+      Login: {
+        type: "object",
+        required: ["email", "password"],
+        properties: {
+          email: { type: "string", format: "email" },
+          password: str,
+        },
+      },
+      RoleModules: {
+        type: "object",
+        required: ["modules"],
+        properties: { modules: { type: "array", items: { type: "string" } } },
+      },
+      Password: {
+        type: "object",
+        required: ["currentPassword", "newPassword"],
+        properties: {
+          confirmPassword: {
+            type: "string",
+            description: "Required on first login",
+          },
+          currentPassword: str,
+          newPassword: { type: "string", minLength: 12 },
+        },
+      },
+      TaskInput: {
+        type: "object",
+        required: ["title", "assigneeId", "departmentId", "dueAt"],
+        properties: {
+          title: str,
+          description: str,
+          assigneeId: uuid,
+          departmentId: uuid,
+          dueAt: { type: "string", format: "date-time" },
+          priority: {
+            type: "string",
+            enum: ["LOW", "MEDIUM", "HIGH", "URGENT"],
+          },
+          weight: {
+            type: "number",
+            minimum: 0,
+            exclusiveMinimum: true,
+            maximum: 100,
+          },
+          recurrenceDays: {
+            type: "integer",
+            minimum: 1,
+            maximum: 365,
+            nullable: true,
+          },
+        },
+      },
+      Transition: {
+        type: "object",
+        required: ["status"],
+        properties: {
+          status: {
+            type: "string",
+            enum: ["IN_PROGRESS", "IN_REVIEW", "COMPLETED", "REJECTED"],
+          },
+          comment: str,
+        },
+      },
+      DepartmentInput: {
+        type: "object",
+        required: ["name"],
+        properties: { name: str },
+      },
+      UserInput: {
+        type: "object",
+        required: ["email", "name", "role", "departmentId"],
+        properties: {
+          email: { type: "string", format: "email" },
+          name: str,
+          position: { type: "string", maxLength: 100, nullable: true },
+          role,
+          departmentId: { ...uuid, nullable: true },
+        },
+      },
+      UserAccess: {
+        type: "object",
+        properties: {
+          position: { type: "string", maxLength: 100, nullable: true },
+          active: { type: "boolean" },
+          role,
+          departmentId: { ...uuid, nullable: true },
+        },
+      },
+    },
+  },
+};

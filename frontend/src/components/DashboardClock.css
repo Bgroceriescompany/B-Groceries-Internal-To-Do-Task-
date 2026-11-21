@@ -1,0 +1,19 @@
+.navigation-live-clock { display: flex; align-items: center; gap: 10px; color: inherit; min-width: 0; }
+.navigation-live-clock > svg { color: #77bc1f; flex-shrink: 0; }
+.navigation-live-clock time { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.navigation-live-clock time > span { font-size: 11px; opacity: .75; line-height: 1.4; }
+.navigation-live-clock strong { font-size: 17px; font-variant-numeric: tabular-nums; line-height: 1.4; white-space: nowrap; }
+.navigation-live-clock small { font-size: 10px; font-weight: 500; opacity: .7; }
+.navigation-live-clock.compact > svg { display: none; }
+.navigation-live-clock.compact strong { font-size: 13px; }
+.header-live-clock { flex-shrink: 0; }
+.sidebar-live-clock { padding: 8px 4px 12px; border-bottom: 1px solid #77bc1f55; }
+.sidebar-live-clock.compact { justify-content: center; padding-inline: 0; text-align: center; }
+.sidebar-live-clock.compact time > span { font-size: 8px; }
+.sidebar-live-clock.compact strong { font-size: 10px; }
+.sidebar-live-clock.compact small { display: block; font-size: 8px; }
+@media (max-width: 600px) {
+  .header-live-clock time > span { font-size: 9px; }
+  .header-live-clock strong { font-size: 11px; }
+  .header-live-clock small { font-size: 8px; }
+}

@@ -1,0 +1,17 @@
+export {
+  listTasks,
+  getTask,
+  addTask,
+  changeTask,
+} from "../modules/tasks/controller.js";
+export {
+  departments,
+  addDepartment,
+} from "../modules/departments/controller.js";
+export { users, addUser, updateUser } from "../modules/users/controller.js";
+export { dashboard } from "../modules/dashboards/controller.js";
+export {
+  notifications,
+  readNotification,
+} from "../modules/notifications/controller.js";
+export { audit } from "../modules/audit/controller.js";

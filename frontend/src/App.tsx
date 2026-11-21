@@ -1,0 +1,2294 @@
+import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { io } from "socket.io-client";
+import {
+  LayoutDashboard,
+  ClipboardList,
+  CheckCheck,
+  Building2,
+  Users,
+  ChartNoAxesCombined,
+  FileBarChart,
+  Bell,
+  ShieldCheck,
+  Settings,
+  LogOut,
+  Menu,
+  Columns3,
+  List,
+  Plus,
+  Search,
+  PanelLeft,
+  PanelTop,
+  Moon,
+  Sun,
+  X,
+  Download,
+  Clock,
+  CheckCircle2,
+  TriangleAlert,
+  Paperclip,
+  LoaderCircle,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
+import DashboardClock from "./components/DashboardClock";
+import { Button } from "./components/ui/button";
+import { api, useAuth, restore, errorText, type Task, type User } from "./api";
+const colors = ["#8292ac", "#38bdf8", "#ffb547", "#77bc1f", "#fb7185"];
+const nav = [
+  ["overview", LayoutDashboard],
+  ["tasks", ClipboardList],
+  ["approvals", CheckCheck],
+  ["kpis", ChartNoAxesCombined],
+  ["departments", Building2],
+  ["employees", Users],
+  ["reports", FileBarChart],
+  ["notifications", Bell],
+  ["audit", ShieldCheck],
+  ["settings", Settings],
+] as const;
+
+function Brand() {
+  return (
+    <div className="brand">
+      <img src="/brand/Logo1.png" alt="B’GROCERIES" width={140} height={36} />
+    </div>
+  );
+}
+function Language() {
+  const { i18n, t } = useTranslation();
+  return (
+    <div className="language-switch" role="group" aria-label={t("language")}>
+      <button
+        type="button"
+        lang="en"
+        aria-pressed={i18n.language === "en"}
+        onClick={() => i18n.changeLanguage("en")}
+      >
+        EN
+      </button>
+      <button
+        type="button"
+        lang="km"
+        aria-pressed={i18n.language === "km"}
+        onClick={() => i18n.changeLanguage("km")}
+      >
+        ខ្មែរ
+      </button>
+    </div>
+  );
+}
+function useThemePreference() {
+  const [light, setLight] = useState(
+    () => localStorage.getItem("kpi-theme") === "light",
+  );
+  useEffect(() => {
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+    localStorage.setItem("kpi-theme", light ? "light" : "dark");
+  }, [light]);
+  return { light, setLight };
+}
+function ThemeToggle({
+  light,
+  setLight,
+}: ReturnType<typeof useThemePreference>) {
+  const { t } = useTranslation();
+  const label = t(light ? "darkTheme" : "lightTheme");
+  return (
+    <Button
+      variant="outline"
+      size="icon"
+      className="theme-toggle"
+      onClick={() => setLight(!light)}
+      aria-label={label}
+      title={label}
+    >
+      {light ? <Moon size={16} /> : <Sun size={16} />}
+    </Button>
+  );
+}
+function Modal({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { t } = useTranslation();
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      aria-label={title}
+      className="modal"
+    >
+      <div className="modal-head">
+        <h2>{title}</h2>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          aria-label={t("close")}
+        >
+          <X size={20} />
+        </Button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+function Empty() {
+  const { t } = useTranslation();
+  return (
+    <div className="empty">
+      <ClipboardList size={32} />
+      <h3>{t("empty")}</h3>
+      <p>{t("emptyTasks")}</p>
+    </div>
+  );
+}
+function Badge({ value }: { value: string }) {
+  const { t } = useTranslation();
+  return <span className={"badge " + value.toLowerCase()}>{t(value)}</span>;
+}
+type Field = {
+  name: string;
+  label: string;
+  type?: string;
+  initial?: string;
+  options?: { value: string; label: string }[];
+  required?: boolean;
+  min?: number;
+  max?: number;
+};
+function DataForm({
+  fields,
+  onSave,
+  submit = "save",
+}: {
+  fields: Field[];
+  onSave: (data: Record<string, any>) => Promise<void>;
+  submit?: string;
+}) {
+  const { t } = useTranslation();
+  const [error, setError] = useState("");
+  const shape: Record<string, z.ZodString> = {};
+  for (const f of fields) {
+    let v: z.ZodString = f.type === "email" ? z.string().email() : z.string();
+    if (f.required && f.type !== "email") v = z.string().min(1, t("select"));
+    if (f.type === "password")
+      v = z
+        .string()
+        .min(f.name === "currentPassword" ? 1 : 12)
+        .max(128);
+    shape[f.name] = v;
+  }
+  const form = useForm<Record<string, string>>({
+    resolver: zodResolver(z.object(shape)),
+    defaultValues: Object.fromEntries(
+      fields.map((f) => [f.name, f.initial ?? ""]),
+    ),
+  });
+  return (
+    <form
+      className="data-form"
+      onSubmit={form.handleSubmit(async (values) => {
+        try {
+          setError("");
+          await onSave(values);
+        } catch (e) {
+          setError(errorText(e));
+        }
+      })}
+    >
+      {fields.map((f) => (
+        <label key={f.name}>
+          {t(f.label)}
+          {f.options ? (
+            <select {...form.register(f.name)} required={f.required}>
+              <option value="">{t("select")}</option>
+              {f.options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          ) : f.type === "textarea" ? (
+            <textarea {...form.register(f.name)} rows={3} />
+          ) : (
+            <input
+              {...form.register(f.name)}
+              type={f.type || "text"}
+              required={f.required}
+              min={f.min}
+              max={f.max}
+              autoComplete={f.type === "password" ? "new-password" : undefined}
+            />
+          )}{" "}
+          {form.formState.errors[f.name] && (
+            <small className="error">
+              {String(form.formState.errors[f.name]?.message)}
+            </small>
+          )}
+        </label>
+      ))}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <Button disabled={form.formState.isSubmitting}>
+        {form.formState.isSubmitting && (
+          <LoaderCircle size={16} className="spin" />
+        )}
+        {t(submit)}
+      </Button>
+    </form>
+  );
+}
+function Login() {
+  const theme = useThemePreference();
+  const { t } = useTranslation();
+  return (
+    <div className="login">
+      <section className="login-story">
+        <Brand />
+        <div>
+          <span className="eyebrow">{t("brandCaption")}</span>
+          <h1>{t("accountability")}</h1>
+          <p>{t("brandSub")}</p>
+        </div>
+        <small>B’GROCERIES · INTERNAL WORKSPACE</small>
+      </section>
+      <section className="login-form">
+        <div className="login-language">
+          <ThemeToggle {...theme} />
+          <Language />
+        </div>
+        <div className="login-content">
+          <Brand />
+          <h1>{t("signInTitle")}</h1>
+          <p>{t("signInSub")}</p>
+          <DataForm
+            fields={[
+              { name: "email", label: "email", type: "email", required: true },
+              {
+                name: "password",
+                label: "password",
+                type: "password",
+                required: true,
+              },
+            ]}
+            submit="signIn"
+            onSave={async (values) => {
+              const r = await api.post("/auth/login", values);
+              useAuth.getState().set(r.data.user, r.data.accessToken);
+            }}
+          />
+        </div>
+        <small>
+          <ShieldCheck size={16} />
+          {t("scope")}
+        </small>
+      </section>
+    </div>
+  );
+}
+function TaskColumn({
+  status,
+  search,
+  sort,
+  onSelect,
+}: {
+  status: string;
+  search: string;
+  sort: string;
+  onSelect: (id: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [page, setPage] = useState(1);
+  const limit = 10;
+  const query = useQuery<{ items: Task[]; total: number }>({
+    queryKey: ["task-board", status, search, sort, page],
+    queryFn: async () =>
+      (
+        await api.get("/tasks", {
+          params: { status, search, sort, page, limit },
+        })
+      ).data,
+  });
+  const total = query.data?.total ?? 0;
+  useEffect(() => {
+    if (query.data && page > Math.max(1, Math.ceil(total / limit)))
+      setPage(Math.max(1, Math.ceil(total / limit)));
+  }, [page, total, query.data]);
+  return (
+    <section className="task-column">
+      <h3>
+        <Badge value={status} />
+        <span>{query.data && total}</span>
+      </h3>
+      {query.isLoading && <p>{t("loading")}</p>}
+      {query.isError && (
+        <Button size="sm" variant="outline" onClick={() => query.refetch()}>
+          {t("retry")}
+        </Button>
+      )}
+      {query.data?.items.length === 0 && <p>{t("noTasksInStage")}</p>}
+      {query.data?.items.map((task) => (
+        <button
+          className="board-task"
+          key={task.id}
+          onClick={() => onSelect(task.id)}
+        >
+          <strong>{task.title}</strong>
+          <small>
+            {task.assignee.name} · {task.department.name}
+          </small>
+          <span>
+            <Badge value={task.priority} />
+            <time dateTime={task.dueAt}>
+              {new Date(task.dueAt).toLocaleDateString(
+                i18n.language === "km" ? "km-KH" : "en-GB",
+                { day: "numeric", month: "short" },
+              )}
+            </time>
+          </span>
+        </button>
+      ))}
+      {total > limit && (
+        <Pagination page={page} total={total} limit={limit} set={setPage} />
+      )}
+    </section>
+  );
+}
+function TaskTable({
+  tasks,
+  onSelect,
+}: {
+  tasks: Task[];
+  onSelect: (id: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  if (!tasks.length) return <Empty />;
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            {["task", "assignee", "status", "due", "priority"].map((s) => (
+              <th key={s}>{t(s)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {tasks.map((task) => (
+            <tr
+              key={task.id}
+              className="clickable-task"
+              onClick={() => onSelect(task.id)}
+            >
+              <td>
+                <button className="task-link" onClick={() => onSelect(task.id)}>
+                  {task.title}
+                </button>
+                <small>{task.department.name}</small>
+              </td>
+              <td>
+                <span className="person">
+                  <span className="avatar">
+                    {task.assignee.name.slice(0, 1)}
+                  </span>
+                  {task.assignee.name}
+                </span>
+              </td>
+              <td>
+                <Badge value={task.status} />
+              </td>
+              <td
+                className={
+                  new Date(task.dueAt) < new Date() &&
+                  task.status !== "COMPLETED"
+                    ? "late"
+                    : ""
+                }
+              >
+                {new Date(task.dueAt).toLocaleDateString(
+                  i18n.language === "km" ? "km-KH" : "en-GB",
+                  { day: "numeric", month: "short", year: "numeric" },
+                )}
+              </td>
+              <td>
+                <Badge value={task.priority} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+function Pagination({
+  page,
+  total,
+  limit,
+  set,
+}: {
+  page: number;
+  total: number;
+  limit: number;
+  set: (v: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="pagination">
+      <span>
+        {t("page")} {page} {t("of")} {Math.max(1, Math.ceil(total / limit))} ·{" "}
+        {total}
+      </span>
+      <div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={page <= 1}
+          onClick={() => set(page - 1)}
+          aria-label={t("previous")}
+        >
+          <ChevronLeft size={16} />
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={page * limit >= total}
+          onClick={() => set(page + 1)}
+          aria-label={t("next")}
+        >
+          <ChevronRight size={16} />
+        </Button>
+      </div>
+    </div>
+  );
+}
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const user = useAuth((s) => s.user);
+  useEffect(() => {
+    restore().finally(() => setReady(true));
+  }, []);
+  if (!ready)
+    return (
+      <div className="boot">
+        <LoaderCircle className="spin" /> B’GROCERIES
+      </div>
+    );
+  return user?.mustChangePassword ? (
+    <FirstPassword />
+  ) : user ? (
+    <Workspace />
+  ) : (
+    <Login />
+  );
+}
+function FirstPassword() {
+  const theme = useThemePreference();
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  return (
+    <main className="password-screen">
+      <section className="panel">
+        <Brand />
+        <div className="password-controls">
+          <ThemeToggle {...theme} />
+          <Language />
+        </div>
+        <h1>{t("changePassword")}</h1>
+        <p>{t("firstPassword")}</p>
+        <DataForm
+          fields={["currentPassword", "newPassword", "confirmPassword"].map(
+            (name) => ({ name, label: name, type: "password", required: true }),
+          )}
+          onSave={async (data) => {
+            if (data.newPassword !== data.confirmPassword)
+              throw new Error(t("mismatch"));
+            await api.post("/auth/password", data);
+            client.clear();
+            useAuth.getState().set(null, null);
+          }}
+          submit="changePassword"
+        />
+        <Button
+          variant="ghost"
+          onClick={async () => {
+            await api.post("/auth/logout");
+            client.clear();
+            useAuth.getState().set(null, null);
+          }}
+        >
+          {t("signOut")}
+        </Button>
+      </section>
+    </main>
+  );
+}
+function RoleEditor() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const roles = useQuery<
+    { role: string; available: string[]; modules: string[] }[]
+  >({
+    queryKey: ["roles"],
+    queryFn: async () => (await api.get("/roles")).data,
+  });
+  const [role, setRole] = useState("EMPLOYEE");
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const row = roles.data?.find((r) => r.role === role);
+  const selected = draft ?? row?.modules ?? [];
+  const save = useMutation({
+    mutationFn: () => api.put("/roles/" + role, { modules: selected }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["roles"] });
+      setDraft(null);
+    },
+  });
+  return (
+    <section className="role-editor">
+      <label>
+        {t("role")}{" "}
+        <select
+          disabled={save.isPending}
+          value={role}
+          onChange={(e) => {
+            setRole(e.target.value);
+            setDraft(null);
+            save.reset();
+          }}
+        >
+          {["EMPLOYEE", "MANAGER", "DIRECTOR", "ADMIN"].map((r) => (
+            <option key={r} value={r}>
+              {t(r)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {row && (
+        <fieldset disabled={role === "ADMIN" || save.isPending}>
+          <legend>
+            {t("modules")} · {selected.length} / {row.available.length}
+          </legend>
+          {row.available.map((m) => (
+            <label key={m}>
+              <input
+                type="checkbox"
+                checked={selected.includes(m)}
+                onChange={(e) => {
+                  setDraft(
+                    e.target.checked
+                      ? [...selected, m]
+                      : selected.filter((x) => x !== m),
+                  );
+                  save.reset();
+                }}
+              />
+              {t(m)}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {roles.isError && <p role="alert">{errorText(roles.error)}</p>}
+      {save.isError && <p role="alert">{errorText(save.error)}</p>}
+      {save.isSuccess && <p role="status">{t("createSuccess")}</p>}
+      {role !== "ADMIN" && (
+        <Button
+          disabled={!draft || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          {t("save")}
+        </Button>
+      )}
+    </section>
+  );
+}
+type PerformanceRow = {
+  position: string | null;
+  headcount?: number;
+  total: number;
+  completed: number;
+  inReview: number;
+  overdue: number;
+  onTimeRate: number;
+  weightedScore: number;
+};
+function PositionPerformance({
+  data,
+  name,
+}: {
+  data: { personal: PerformanceRow; positions: PerformanceRow[] };
+  name: string;
+}) {
+  const { t } = useTranslation();
+  const [mode, setMode] = useState<"positions" | "personal">("positions");
+  const keys = [
+    "total",
+    "completed",
+    "inReview",
+    "overdue",
+    "onTimeRate",
+    "weightedScore",
+  ] as const;
+  return (
+    <section className="panel position-performance">
+      <div className="panel-heading">
+        <h2>{t(mode)}</h2>
+        <div className="status-pills">
+          {(["positions", "personal"] as const).map((k) => (
+            <button
+              key={k}
+              aria-pressed={mode === k}
+              onClick={() => setMode(k)}
+            >
+              {t(k)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>{t(mode === "personal" ? "name" : "position")}</th>
+              {mode === "positions" && <th>{t("employees")}</th>}
+              {keys.map((k) => (
+                <th key={k}>{t(k === "total" ? "totalTasks" : k)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(mode === "personal" ? [data.personal] : data.positions).map(
+              (row) => (
+                <tr key={row.position ?? ""}>
+                  <td>
+                    <strong>
+                      {mode === "personal"
+                        ? name
+                        : row.position || t("unassignedPosition")}
+                    </strong>
+                    {mode === "personal" && (
+                      <small>{row.position || t("unassignedPosition")}</small>
+                    )}
+                  </td>
+                  {mode === "positions" && <td>{row.headcount}</td>}
+                  {keys.map((k) => (
+                    <td key={k}>
+                      {row[k]}
+                      {k === "onTimeRate" || k === "weightedScore" ? "%" : ""}
+                    </td>
+                  ))}
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+        {mode === "positions" && !data.positions.length && <Empty />}
+      </div>
+    </section>
+  );
+}
+function Workspace() {
+  const theme = useThemePreference();
+  const [taskLayout, setTaskLayout] = useState(() =>
+    localStorage.getItem("kpi-task-layout") === "board" ? "board" : "table",
+  );
+  const { t, i18n } = useTranslation();
+  const user = useAuth((s) => s.user)!;
+  const token = useAuth((s) => s.token);
+  const client = useQueryClient();
+  const [view, setView] = useState(user.modules?.[0] ?? "settings");
+  const [sidebar, setSidebar] = useState(
+    () => localStorage.getItem("kpi-navigation") !== "top",
+  );
+  const [compact, setCompact] = useState(() => window.innerWidth <= 1024);
+  const [mobile, setMobile] = useState(() => window.innerWidth <= 768);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    const small = matchMedia("(max-width:768px)");
+    const tablet = matchMedia("(max-width:1024px)");
+    const resize = () => {
+      setMobile(small.matches);
+      setCompact(tablet.matches);
+      setMenuOpen(false);
+    };
+    small.addEventListener("change", resize);
+    tablet.addEventListener("change", resize);
+    return () => {
+      small.removeEventListener("change", resize);
+      tablet.removeEventListener("change", resize);
+    };
+  }, []);
+  const [modal, setModal] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const boardActive = view === "tasks" && taskLayout === "board";
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("dueAt");
+  const [toast, setToast] = useState("");
+  const [review, setReview] = useState("");
+  const [editMember, setEditMember] = useState<User | null>(null);
+  const can = (key: string) =>
+    key === "settings" || !!user.modules?.includes(key);
+  const [credential, setCredential] = useState<{
+    email: string;
+    temporaryPassword: string;
+  } | null>(null);
+  const sources = [
+    ...(user.modules ?? []).filter((m) => m !== "reports"),
+    ...(can("kpis") ? ["positions", "personal"] : []),
+    ...(user.role === "ADMIN" ? ["roles"] : []),
+  ];
+  const [report, setReport] = useState(
+    sources.includes("tasks") ? "tasks" : (sources[0] ?? ""),
+  );
+  const manager = user.role !== "EMPLOYEE";
+  const admin = user.role === "ADMIN";
+  const executive = ["ADMIN", "DIRECTOR"].includes(user.role);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(""), 6000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  const go = (next: string) => {
+    setView(can(next) ? next : (user.modules?.[0] ?? "settings"));
+    setPage(1);
+    setSearch("");
+    setStatus("");
+  };
+  useEffect(() => {
+    if (!token || !can("notifications")) return;
+    const socket = io({ auth: { token } });
+    socket.on("notification", (notice: { message?: string }) => {
+      client.invalidateQueries();
+      setToast(notice.message || t("notification"));
+    });
+    return () => {
+      socket.disconnect();
+    };
+  }, [token, client, t]);
+  const stats = useQuery({
+    queryKey: ["stats", view === "kpis"],
+    enabled: ["overview", "kpis"].includes(view),
+    queryFn: async () =>
+      (await api.get(view === "kpis" ? "/kpis" : "/dashboards")).data,
+    refetchInterval: 60000,
+  });
+  const departments = useQuery<
+    {
+      id: string;
+      name: string;
+      performance: Record<string, number>;
+      _count: { users: number; tasks: number };
+    }[]
+  >({
+    queryKey: ["departments"],
+    enabled: view === "departments" || (view === "employees" && admin),
+    queryFn: async () => (await api.get("/departments")).data,
+  });
+  const members = useQuery<{ items: User[]; total: number }>({
+    enabled: view === "employees",
+    queryKey: ["users", view === "employees" ? page : 1, view === "employees"],
+    queryFn: async () =>
+      (
+        await api.get("/users", {
+          params: {
+            limit: view === "employees" ? 20 : 100,
+            page: view === "employees" ? page : 1,
+          },
+        })
+      ).data,
+  });
+  const assignment = useQuery<
+    { id: string; name: string; users: { id: string; name: string }[] }[]
+  >({
+    queryKey: ["assignment"],
+    enabled: modal === "task",
+    queryFn: async () => (await api.get("/assignment")).data,
+  });
+  const tasks = useQuery<{ items: Task[]; total: number }>({
+    queryKey: ["tasks", view, page, search, status, sort],
+    queryFn: async () =>
+      (
+        await api.get(view === "approvals" ? "/approvals" : "/tasks", {
+          params: {
+            page: view === "overview" ? 1 : page,
+            limit: view === "overview" ? 5 : 20,
+            search,
+            status:
+              view === "approvals"
+                ? status || "IN_REVIEW"
+                : status || undefined,
+            sort,
+          },
+        })
+      ).data,
+    enabled:
+      view === "approvals" ||
+      (can("tasks") && !boardActive && ["overview", "tasks"].includes(view)),
+  });
+  const notifications = useQuery<any[]>({
+    enabled: can("notifications"),
+    queryKey: ["notifications", view === "notifications" ? page : 1],
+    queryFn: async () =>
+      (
+        await api.get("/notifications", {
+          params: { limit: 20, page: view === "notifications" ? page : 1 },
+        })
+      ).data,
+    refetchInterval: 30000,
+  });
+  const audit = useQuery<any>({
+    queryKey: ["audit", page],
+    queryFn: async () => (await api.get("/audit", { params: { page } })).data,
+    enabled: view === "audit" && executive,
+  });
+  const detail = useQuery<Task>({
+    queryKey: ["task", selected],
+    queryFn: async () => (await api.get("/tasks/" + selected)).data,
+    enabled: !!selected,
+  });
+  const mutation = useMutation({
+    mutationFn: async ({
+      url,
+      data,
+      method = "post",
+    }: {
+      url: string;
+      data?: unknown;
+      method?: string;
+    }) => (await api.request({ url, data, method })).data,
+    onSuccess: () => {
+      client.invalidateQueries();
+      setToast(t("createSuccess"));
+    },
+    onError: (e) => setToast(errorText(e)),
+  });
+  const mutate = async (url: string, data?: unknown, method = "post") => {
+    await mutation.mutateAsync({ url, data, method });
+  };
+  const save = async (url: string, data: unknown) => {
+    await mutate(url, data);
+    setModal(null);
+  };
+  const download = async (url: string, name: string) => {
+    try {
+      const r = await api.get(url, { responseType: "blob" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(r.data);
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch (e) {
+      setToast(errorText(e));
+    }
+  };
+  const subtitle: Record<string, string> = {
+    overview: "overviewSub",
+    tasks: "tasksSub",
+    approvals: "approvalsSub",
+    employees: "teamSub",
+    departments: "departmentsSub",
+    kpis: "kpisSub",
+    reports: "reportsSub",
+    notifications: "notificationsSub",
+    audit: "auditSub",
+    settings: "settingsSub",
+  };
+  const date = new Date().toLocaleDateString(
+    i18n.language === "km" ? "km-KH" : "en-GB",
+    { weekday: "long", day: "numeric", month: "long", year: "numeric" },
+  );
+  const currentQuery =
+    view === "audit"
+      ? audit
+      : view === "employees"
+        ? members
+        : view === "departments"
+          ? departments
+          : view === "notifications"
+            ? notifications
+            : ["tasks", "approvals"].includes(view)
+              ? tasks
+              : ["overview", "kpis"].includes(view)
+                ? stats
+                : undefined;
+  const task = detail.data;
+  const sideMode = sidebar && !mobile;
+  const hasUnread = notifications.data?.some((notice) => !notice.read);
+  const goTo = (key: string) => {
+    setMenuOpen(false);
+    go(key);
+  };
+  const links = (side: boolean, collapsed = false) =>
+    nav
+      .filter(([key]) => can(key))
+      .map(([key, Icon]) => (
+        <button
+          key={key}
+          type="button"
+          className={
+            (side ? "sidebar-nav-btn" : "nav-btn") +
+            (key === view ? " active" : "")
+          }
+          title={t(key)}
+          aria-label={t(key)}
+          aria-current={view === key ? "page" : undefined}
+          onClick={() => goTo(key)}
+        >
+          <span className="sidebar-nav-ico">
+            <Icon size={side ? 20 : 18} />
+          </span>
+          {!collapsed && <span className="nav-label">{t(key)}</span>}
+          {key === "notifications" && hasUnread && (
+            <span
+              className="unread-marker"
+              aria-label={t("unreadNotifications")}
+            />
+          )}
+          {key === "approvals" && stats.data?.inReview > 0 && !collapsed && (
+            <span className="nav-count">{stats.data.inReview}</span>
+          )}
+          {side && key === view && (
+            <span className="sidebar-active-indicator" />
+          )}
+        </button>
+      ));
+  const logo = (
+    <button
+      className={sideMode ? "sidebar-brand-card" : "topbar-brand"}
+      aria-label={t("overview")}
+      onClick={() => goTo("overview")}
+    >
+      <span className="brand-logo-frame">
+        <img
+          className="brand-logo-img"
+          src="/brand/Logo1.png"
+          alt="B’GROCERIES"
+        />
+      </span>
+    </button>
+  );
+  const profile = (
+    <button
+      className={sideMode ? "sidebar-user-card" : "user-profile"}
+      onClick={() => goTo("settings")}
+      title={user.name}
+    >
+      <span className="user-avatar">{user.name[0]}</span>
+      {!(sideMode && compact) && (
+        <span className="sidebar-user-info">
+          <span className="user-name">{user.name}</span>
+          <span className="user-role-badge">{t(user.role)}</span>
+        </span>
+      )}
+      <Settings className="profile-gear" size={16} />
+    </button>
+  );
+  const signOut = (
+    <button
+      className="sidebar-logout-btn"
+      title={t("signOut")}
+      aria-label={t("signOut")}
+      onClick={async () => {
+        try {
+          await api.post("/auth/logout");
+          useAuth.getState().set(null, null);
+          client.clear();
+        } catch (e) {
+          setToast(errorText(e));
+        }
+      }}
+    >
+      <LogOut size={16} />
+    </button>
+  );
+  const connection = useQuery({
+    queryKey: ["connection"],
+    queryFn: async () => (await api.get("/auth/me")).data,
+    refetchInterval: 60000,
+    retry: false,
+  });
+  const statusIndicator = (
+    <div className="sidebar-status-indicator">
+      <span
+        className={"status-dot " + (connection.isSuccess ? "online" : "local")}
+      />
+      {t(
+        connection.isSuccess
+          ? "online"
+          : connection.isLoading
+            ? "loading"
+            : "offline",
+      )}
+    </div>
+  );
+  const selectLayout = (next: boolean) => {
+    localStorage.setItem("kpi-navigation", next ? "sidebar" : "top");
+    setSidebar(next);
+  };
+  const clock = (
+    <DashboardClock
+      isKh={i18n.language === "km"}
+      compact={!sideMode || compact}
+      className={sideMode ? "sidebar-live-clock" : "header-live-clock"}
+    />
+  );
+  return (
+    <div
+      className={
+        "app-shell store-shell " +
+        (sideMode ? "rail-layout " : "") +
+        (sideMode && compact ? "rail-compact" : "")
+      }
+    >
+      {sideMode ? (
+        <aside className={"app-sidebar" + (compact ? " collapsed" : "")}>
+          <div className="sidebar-header">
+            {logo}
+            <button
+              className="sidebar-toggle-btn"
+              aria-label={t(compact ? "expand" : "collapse")}
+              onClick={() => setCompact(!compact)}
+            >
+              {compact ? <ChevronRight size={20} /> : <ChevronLeft size={20} />}
+            </button>
+          </div>
+          {!compact && (
+            <div className="sidebar-section-heading">{t("workspace")}</div>
+          )}
+          <nav className="sidebar-nav" aria-label={t("workspace")}>
+            {links(true, compact)}
+          </nav>
+          <div className="sidebar-footer">
+            {clock}
+            {!compact && statusIndicator}
+            {profile}
+            <div
+              className={"sidebar-controls-row" + (compact ? " column" : "")}
+            >
+              <ThemeToggle {...theme} />
+              {compact ? (
+                <button
+                  aria-label={t("language")}
+                  onClick={() =>
+                    i18n.changeLanguage(i18n.language === "en" ? "km" : "en")
+                  }
+                >
+                  {i18n.language === "en" ? "EN" : "ខ្មែរ"}
+                </button>
+              ) : (
+                <Language />
+              )}
+              {signOut}
+            </div>
+          </div>
+        </aside>
+      ) : (
+        <header className="topbar">
+          <div className="topbar-inner">
+            {logo}
+            {clock}
+            {!mobile && (
+              <nav className="topbar-nav" aria-label={t("workspace")}>
+                {links(false)}
+              </nav>
+            )}
+            <div className="topbar-right">
+              {!mobile && statusIndicator}
+              <ThemeToggle {...theme} />
+              {!mobile && <Language />}
+              {!mobile && profile}
+              {!mobile && signOut}
+              {mobile && (
+                <button
+                  aria-label={t("menu")}
+                  onClick={() => setMenuOpen(true)}
+                >
+                  <Menu size={23} />
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+      )}
+      {mobile && menuOpen && (
+        <Modal title={t("workspace")} onClose={() => setMenuOpen(false)}>
+          <nav className="sidebar-nav">{links(true)}</nav>
+          <div className="sidebar-controls-row">
+            <Language />
+            {profile}
+            {signOut}
+          </div>
+        </Modal>
+      )}
+      <div className="main-area">
+        <main>
+          <div className="page-heading">
+            <img
+              className="heading-art"
+              src="/brand/3dicons-chart-dynamic-color.png"
+              alt=""
+              width={66}
+              height={66}
+            />
+            <div className="heading-copy">
+              <div className="eyebrow">
+                {view === "overview" ? date : t("brandCaption")}
+              </div>
+              <h1>{t(view)}</h1>
+              <p>{t(subtitle[view])}</p>
+            </div>
+            {manager &&
+              can("tasks") &&
+              ["overview", "tasks", "approvals"].includes(view) && (
+                <Button onClick={() => setModal("task")}>
+                  <Plus size={17} />
+                  {t("newTask")}
+                </Button>
+              )}
+            {view === "departments" && executive && (
+              <Button onClick={() => setModal("department")}>
+                <Plus size={17} />
+                {t("addDepartment")}
+              </Button>
+            )}
+            {view === "employees" && admin && (
+              <Button onClick={() => setModal("user")}>
+                <Plus size={17} />
+                {t("addEmployee")}
+              </Button>
+            )}
+          </div>
+          {currentQuery?.isError ? (
+            <div className="error-state">
+              <TriangleAlert />
+              <p>{t("accessError")}</p>
+              <Button onClick={() => currentQuery.refetch()}>
+                {t("retry")}
+              </Button>
+            </div>
+          ) : currentQuery?.isLoading ? (
+            <div className="loading">
+              <LoaderCircle className="spin" />
+              {t("loading")}
+            </div>
+          ) : (
+            <>
+              {["overview", "kpis"].includes(view) && (
+                <>
+                  {view === "kpis" && stats.data && (
+                    <PositionPerformance data={stats.data} name={user.name} />
+                  )}
+                  <div className="stats-grid">
+                    {(
+                      [
+                        ["totalTasks", "total", ClipboardList, "sage"],
+                        ["completed", "completed", CheckCircle2, "green"],
+                        ["inReview", "inReview", Clock, "amber"],
+                        ["overdue", "overdue", TriangleAlert, "rose"],
+                      ] as const
+                    ).map(([label, key, Icon, color]) => (
+                      <article className="stat-card" key={key}>
+                        <div>
+                          <span>{t(label)}</span>
+                          <span className={"stat-icon " + color}>
+                            <Icon size={20} />
+                          </span>
+                        </div>
+                        <strong>{stats.data?.[key] ?? 0}</strong>
+                        <small>
+                          {key === "completed"
+                            ? stats.data?.completionRate +
+                              "% " +
+                              t("completionRate")
+                            : t("scope")}
+                        </small>
+                      </article>
+                    ))}
+                  </div>
+                  <div className="charts-grid">
+                    <section className="panel">
+                      <div className="panel-heading">
+                        <div>
+                          <h2>{t("departmentPerformance")}</h2>
+                          <p>{t("completionFormula")}</p>
+                        </div>
+                        <ChartNoAxesCombined size={20} />
+                      </div>
+                      {stats.data?.departments?.length ? (
+                        <div className="chart">
+                          <ResponsiveContainer width="100%" height={240}>
+                            <BarChart
+                              data={stats.data.departments}
+                              margin={{
+                                top: 10,
+                                right: 10,
+                                left: -20,
+                                bottom: 0,
+                              }}
+                            >
+                              <CartesianGrid
+                                vertical={false}
+                                stroke="var(--border)"
+                              />
+                              <XAxis
+                                dataKey="name"
+                                tickLine={false}
+                                axisLine={false}
+                                fontSize={12}
+                              />
+                              <YAxis
+                                domain={[0, 100]}
+                                tickLine={false}
+                                axisLine={false}
+                                fontSize={12}
+                                unit="%"
+                              />
+                              <Tooltip
+                                contentStyle={{
+                                  background: "var(--surface)",
+                                  borderColor: "var(--border)",
+                                  color: "var(--ink)",
+                                }}
+                                itemStyle={{ color: "var(--ink)" }}
+                                formatter={(v: any) => v + "%"}
+                              />
+                              <Bar
+                                dataKey="completionRate"
+                                name={t("completionRate")}
+                                fill="var(--primary)"
+                                radius={[5, 5, 0, 0]}
+                                maxBarSize={44}
+                              />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <Empty />
+                      )}
+                    </section>
+                    <section className="panel">
+                      <div className="panel-heading">
+                        <h2>{t("taskDistribution")}</h2>
+                        <ClipboardList size={19} />
+                      </div>
+                      {stats.data?.total ? (
+                        <div className="donut-wrap">
+                          <div className="donut-chart">
+                            <ResponsiveContainer width="100%" height={190}>
+                              <PieChart>
+                                <Pie
+                                  data={stats.data.statuses}
+                                  dataKey="value"
+                                  nameKey="name"
+                                  innerRadius={58}
+                                  outerRadius={80}
+                                  paddingAngle={3}
+                                >
+                                  {colors.map((c) => (
+                                    <Cell key={c} fill={c} />
+                                  ))}
+                                </Pie>
+                                <Tooltip
+                                  contentStyle={{
+                                    background: "var(--surface)",
+                                    borderColor: "var(--border)",
+                                    color: "var(--ink)",
+                                  }}
+                                  itemStyle={{ color: "var(--ink)" }}
+                                  formatter={(v: any, name: any) => [
+                                    v,
+                                    t(name),
+                                  ]}
+                                />
+                              </PieChart>
+                            </ResponsiveContainer>
+                            <div className="donut-center">
+                              <strong>{stats.data.total}</strong>
+                              <small>{t("totalTasks")}</small>
+                            </div>
+                          </div>
+                          <div className="legend">
+                            {stats.data.statuses.map((s: any, i: number) => (
+                              <div key={s.name}>
+                                <i style={{ background: colors[i] }} />
+                                <span>{t(s.name)}</span>
+                                <strong>{s.value}</strong>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <Empty />
+                      )}
+                    </section>
+                  </div>
+                  {view === "kpis" && (
+                    <section className="panel">
+                      <div className="panel-heading">
+                        <h2>{t("employees")}</h2>
+                      </div>
+                      <div className="table-scroll">
+                        <table>
+                          <thead>
+                            <tr>
+                              {[
+                                "name",
+                                "totalTasks",
+                                "completed",
+                                "overdue",
+                                "onTimeRate",
+                                "weightedScore",
+                              ].map((k) => (
+                                <th key={k}>{t(k)}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {stats.data?.members?.map(
+                              (m: {
+                                id: string;
+                                name: string;
+                                total: number;
+                                completed: number;
+                                overdue: number;
+                                onTimeRate: number;
+                                weightedScore: number;
+                              }) => (
+                                <tr key={m.id}>
+                                  <td>{m.name}</td>
+                                  <td>{m.total}</td>
+                                  <td>{m.completed}</td>
+                                  <td>{m.overdue}</td>
+                                  <td>{m.onTimeRate}%</td>
+                                  <td>{m.weightedScore}%</td>
+                                </tr>
+                              ),
+                            )}
+                          </tbody>
+                        </table>
+                        {!stats.data?.members?.length && <Empty />}
+                      </div>
+                    </section>
+                  )}
+                  {view === "kpis" && (
+                    <div className="kpi-grid">
+                      {[
+                        ["completionRate", "completionFormula"],
+                        ["onTimeRate", "onTimeFormula"],
+                        ["weightedScore", "weightedFormula"],
+                      ].map(([key, formula]) => (
+                        <section className="panel kpi-card" key={key}>
+                          <span>{t(key)}</span>
+                          <strong>{stats.data?.[key] ?? 0}%</strong>
+                          <progress max="100" value={stats.data?.[key] ?? 0} />
+                          <p>{t(formula)}</p>
+                        </section>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {view === "overview" && can("tasks") && (
+                <section className="panel task-panel">
+                  <div className="panel-heading">
+                    <h2>{t("recentTasks")}</h2>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => go("tasks")}
+                    >
+                      {t("viewAll")}
+                    </Button>
+                  </div>
+                  <TaskTable
+                    tasks={tasks.data?.items ?? []}
+                    onSelect={setSelected}
+                  />
+                </section>
+              )}
+              {["tasks", "approvals"].includes(view) && (
+                <section className="panel task-panel">
+                  {!boardActive && (
+                    <div className="status-pills">
+                      {(view === "approvals"
+                        ? ["IN_REVIEW", "COMPLETED", "REJECTED"]
+                        : ["", "IN_REVIEW", "COMPLETED", "REJECTED"]
+                      ).map((k) => (
+                        <button
+                          key={k}
+                          aria-pressed={
+                            (status ||
+                              (view === "approvals" ? "IN_REVIEW" : "")) === k
+                          }
+                          onClick={() => {
+                            setStatus(k);
+                            setPage(1);
+                          }}
+                        >
+                          {t(k || "allStatuses")}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="filters">
+                    <label className="search">
+                      <Search size={18} />
+                      <input
+                        aria-label={t("search")}
+                        placeholder={t("search")}
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setPage(1);
+                        }}
+                      />
+                    </label>
+                    {view === "tasks" && !boardActive && (
+                      <select
+                        aria-label={t("status")}
+                        value={status}
+                        onChange={(e) => {
+                          setStatus(e.target.value);
+                          setPage(1);
+                        }}
+                      >
+                        <option value="">{t("allStatuses")}</option>
+                        {[
+                          "TODO",
+                          "IN_PROGRESS",
+                          "IN_REVIEW",
+                          "COMPLETED",
+                          "REJECTED",
+                        ].map((s) => (
+                          <option key={s} value={s}>
+                            {t(s)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <select
+                      aria-label={t("due")}
+                      value={sort}
+                      onChange={(e) => {
+                        setSort(e.target.value);
+                        setPage(1);
+                      }}
+                    >
+                      {["dueAt", "title", "createdAt"].map((s, i) => (
+                        <option key={s} value={s}>
+                          {t(["due", "title", "history"][i])}
+                        </option>
+                      ))}
+                    </select>
+                    {view === "tasks" && (
+                      <div
+                        className="task-layout"
+                        role="group"
+                        aria-label={t("taskView")}
+                      >
+                        {[
+                          { key: "table", icon: List },
+                          { key: "board", icon: Columns3 },
+                        ].map(({ key, icon: Icon }) => (
+                          <button
+                            key={key}
+                            aria-pressed={taskLayout === key}
+                            onClick={() => {
+                              setTaskLayout(key);
+                              localStorage.setItem("kpi-task-layout", key);
+                              setPage(1);
+                            }}
+                          >
+                            <Icon size={16} />
+                            {t(key === "table" ? "tableView" : "boardView")}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {boardActive ? (
+                    <div className="task-board">
+                      {[
+                        "TODO",
+                        "IN_PROGRESS",
+                        "IN_REVIEW",
+                        "COMPLETED",
+                        "REJECTED",
+                      ].map((column) => (
+                        <TaskColumn
+                          key={column + search + sort}
+                          status={column}
+                          search={search}
+                          sort={sort}
+                          onSelect={setSelected}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <TaskTable
+                        tasks={tasks.data?.items ?? []}
+                        onSelect={setSelected}
+                      />
+                      <Pagination
+                        page={page}
+                        total={tasks.data?.total ?? 0}
+                        limit={20}
+                        set={setPage}
+                      />
+                    </>
+                  )}
+                </section>
+              )}
+              {view === "departments" && (
+                <div className="department-grid">
+                  {departments.data?.length ? (
+                    departments.data.map((d) => (
+                      <section className="panel department-card" key={d.id}>
+                        <div className="department-icon">
+                          <Building2 size={24} />
+                        </div>
+                        <h2>{d.name}</h2>
+                        <dl className="department-metrics">
+                          {[
+                            "completed",
+                            "inReview",
+                            "overdue",
+                            "weightedScore",
+                          ].map((k) => (
+                            <div key={k}>
+                              <dt>{t(k)}</dt>
+                              <dd>
+                                {d.performance[k]}
+                                {k === "weightedScore" ? "%" : ""}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                        <div>
+                          <span>
+                            <Users size={16} />
+                            {d._count.users} {t("employees")}
+                          </span>
+                          <span>
+                            <ClipboardList size={16} />
+                            {d._count.tasks} {t("tasks")}
+                          </span>
+                        </div>
+                      </section>
+                    ))
+                  ) : (
+                    <Empty />
+                  )}
+                </div>
+              )}
+              {view === "employees" && (
+                <section className="panel">
+                  {admin && (
+                    <div className="panel-heading">
+                      <Button
+                        variant="outline"
+                        onClick={() => setModal("roles")}
+                      >
+                        {t("roles")}
+                      </Button>
+                    </div>
+                  )}
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          {["name", "department", "role", "status"].map((k) => (
+                            <th key={k}>{t(k)}</th>
+                          ))}
+                          {admin && <th />}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {members.data?.items.map((u) => (
+                          <tr key={u.id}>
+                            <td>
+                              <span className="person">
+                                <span className="avatar">{u.name[0]}</span>
+                                <span>
+                                  <strong className="member-name">
+                                    {u.name}
+                                  </strong>
+                                  <span className="member-position">
+                                    {u.position || t("unassignedPosition")}
+                                  </span>
+                                  <small>{u.email}</small>
+                                </span>
+                              </span>
+                            </td>
+                            <td>{u.department?.name ?? t("noDepartment")}</td>
+                            <td>
+                              <Badge value={u.role} />
+                            </td>
+                            <td>
+                              <Badge
+                                value={u.active ? "enabled" : "disabled"}
+                              />
+                            </td>
+                            {admin && (
+                              <td>
+                                {u.id === user.id && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setEditMember(u)}
+                                  >
+                                    {t("position")}
+                                  </Button>
+                                )}
+                                {u.id !== user.id && (
+                                  <>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setEditMember(u)}
+                                    >
+                                      {t("role")}
+                                    </Button>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={mutation.isPending}
+                                      onClick={() =>
+                                        mutate(
+                                          "/users/" + u.id,
+                                          { active: !u.active },
+                                          "patch",
+                                        ).catch(() => {})
+                                      }
+                                    >
+                                      {t(u.active ? "disable" : "enable")}
+                                    </Button>
+                                  </>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pagination
+                    page={page}
+                    total={members.data?.total ?? 0}
+                    limit={20}
+                    set={setPage}
+                  />
+                </section>
+              )}
+              {view === "reports" && (
+                <section className="panel reports-panel">
+                  <div className="report-icon">
+                    <FileBarChart size={36} />
+                  </div>
+                  <h2>{t("reportReady")}</h2>
+                  <p>{t("reportsSub")}</p>
+                  <label>
+                    {t("modules")}{" "}
+                    <select
+                      value={report}
+                      onChange={(e) => setReport(e.target.value)}
+                    >
+                      {sources.map((m) => (
+                        <option key={m} value={m}>
+                          {t(m)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="report-options">
+                    {["pdf", "xlsx", "csv"].map((f) => (
+                      <button
+                        key={f}
+                        disabled={!report}
+                        onClick={() =>
+                          download(
+                            "/reports/" + f + "?module=" + report,
+                            "bgroceries-" + report + "." + f,
+                          )
+                        }
+                      >
+                        <FileBarChart size={30} />
+                        <strong>{f.toUpperCase()}</strong>
+                        <span>
+                          {t("export")}
+                          <Download size={16} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <small>{t("reportLimit")}</small>
+                </section>
+              )}
+              {view === "notifications" && (
+                <section className="panel notification-list">
+                  {notifications.data?.length ? (
+                    notifications.data.map((n) => (
+                      <article key={n.id} className={n.read ? "" : "unread"}>
+                        <span className="stat-icon sage">
+                          <Bell size={20} />
+                        </span>
+                        <div>
+                          <p>{n.message}</p>
+                          <small>
+                            {new Date(n.createdAt).toLocaleString()}
+                          </small>
+                        </div>
+                        {!n.read && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              mutate(
+                                "/notifications/" + n.id + "/read",
+                                {},
+                                "patch",
+                              ).catch(() => {})
+                            }
+                          >
+                            {t("markRead")}
+                          </Button>
+                        )}
+                      </article>
+                    ))
+                  ) : (
+                    <Empty />
+                  )}
+                  <div className="pagination">
+                    <Button
+                      variant="outline"
+                      disabled={page === 1}
+                      onClick={() => setPage(page - 1)}
+                    >
+                      {t("previous")}
+                    </Button>
+                    <span>
+                      {t("page")} {page}
+                    </span>
+                    <Button
+                      variant="outline"
+                      disabled={(notifications.data?.length ?? 0) < 20}
+                      onClick={() => setPage(page + 1)}
+                    >
+                      {t("next")}
+                    </Button>
+                  </div>
+                </section>
+              )}
+              {view === "audit" && (
+                <section className="panel">
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{t("name")}</th>
+                          <th>{t("history")}</th>
+                          <th>{t("due")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {audit.data?.items?.map((a: any) => (
+                          <tr key={a.id}>
+                            <td>{a.actor.name}</td>
+                            <td>
+                              {a.action}
+                              <small>{a.entityId}</small>
+                            </td>
+                            <td>{new Date(a.createdAt).toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pagination
+                    page={page}
+                    total={audit.data?.total ?? 0}
+                    limit={20}
+                    set={setPage}
+                  />
+                </section>
+              )}
+              {view === "settings" && (
+                <section className="panel settings-panel">
+                  <h2>{t("profile")}</h2>
+                  <p>
+                    {user.name} · {user.email}
+                  </p>
+                  <Badge value={user.role} />
+                  <fieldset className="settings-choice">
+                    <legend>{t("navigationLayout")}</legend>
+                    <div>
+                      {[
+                        { key: "sidebarOption", icon: PanelLeft, value: true },
+                        { key: "headerOption", icon: PanelTop, value: false },
+                      ].map(({ key, icon: Icon, value }) => (
+                        <button
+                          key={key}
+                          aria-pressed={sidebar === value}
+                          onClick={() => selectLayout(value)}
+                        >
+                          <Icon size={22} />
+                          {t(key)}
+                          {sidebar === value && <CheckCircle2 size={16} />}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <fieldset className="settings-choice">
+                    <legend>{t("appearance")}</legend>
+                    <div>
+                      {[
+                        { key: "lightOption", icon: Sun, value: true },
+                        { key: "darkOption", icon: Moon, value: false },
+                      ].map(({ key, icon: Icon, value }) => (
+                        <button
+                          key={key}
+                          aria-pressed={theme.light === value}
+                          onClick={() => theme.setLight(value)}
+                        >
+                          <Icon size={22} />
+                          {t(key)}
+                          {theme.light === value && <CheckCircle2 size={16} />}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <h2>{t("changePassword")}</h2>
+                  <DataForm
+                    fields={[
+                      {
+                        name: "currentPassword",
+                        label: "currentPassword",
+                        type: "password",
+                        required: true,
+                      },
+                      {
+                        name: "newPassword",
+                        label: "newPassword",
+                        type: "password",
+                        required: true,
+                      },
+                    ]}
+                    onSave={async (data) => {
+                      await api.post("/auth/password", data);
+                      useAuth.getState().set(null, null);
+                      client.clear();
+                    }}
+                    submit="changePassword"
+                  />
+                </section>
+              )}
+            </>
+          )}
+          <footer>
+            B’GROCERIES <span>·</span> {t("brandCaption")}
+          </footer>
+        </main>
+      </div>
+      {toast && (
+        <div className="toast" role="status">
+          <Bell size={18} />
+          {toast}
+          <button aria-label={t("close")} onClick={() => setToast("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {modal === "roles" && (
+        <Modal title={t("roles")} onClose={() => setModal(null)}>
+          <RoleEditor />
+        </Modal>
+      )}
+      {credential && (
+        <Modal
+          title={t("temporaryPassword")}
+          onClose={() => setCredential(null)}
+        >
+          <div className="credential">
+            <p>{t("shareOnce")}</p>
+            <strong>{credential.email}</strong>
+            <code>{credential.temporaryPassword}</code>
+            <Button onClick={() => setCredential(null)}>{t("close")}</Button>
+          </div>
+        </Modal>
+      )}
+      {editMember && (
+        <Modal
+          title={editMember.name + " · " + t("role")}
+          onClose={() => setEditMember(null)}
+        >
+          <DataForm
+            fields={
+              editMember.id === user.id
+                ? [
+                    {
+                      name: "position",
+                      label: "position",
+                      initial: editMember.position ?? "",
+                    },
+                  ]
+                : [
+                    {
+                      name: "position",
+                      label: "position",
+                      initial: editMember.position ?? "",
+                    },
+                    {
+                      name: "role",
+                      label: "role",
+                      initial: editMember.role,
+                      required: true,
+                      options: ["ADMIN", "DIRECTOR", "MANAGER", "EMPLOYEE"].map(
+                        (v) => ({ value: v, label: t(v) }),
+                      ),
+                    },
+                    {
+                      name: "departmentId",
+                      label: "department",
+                      initial: editMember.departmentId ?? "",
+                      required: true,
+                      options:
+                        departments.data?.map((d) => ({
+                          value: d.id,
+                          label: d.name,
+                        })) ?? [],
+                    },
+                  ]
+            }
+            onSave={async (data) => {
+              await mutate("/users/" + editMember.id, data, "patch");
+              setEditMember(null);
+            }}
+          />
+        </Modal>
+      )}
+      {modal === "department" && (
+        <Modal title={t("addDepartment")} onClose={() => setModal(null)}>
+          <DataForm
+            fields={[{ name: "name", label: "name", required: true }]}
+            onSave={(data) => save("/departments", data)}
+          />
+        </Modal>
+      )}
+      {modal === "user" && (
+        <Modal title={t("addEmployee")} onClose={() => setModal(null)}>
+          <DataForm
+            fields={[
+              { name: "position", label: "position" },
+              { name: "name", label: "name", required: true },
+              { name: "email", label: "email", type: "email", required: true },
+              {
+                name: "role",
+                label: "role",
+                initial: "EMPLOYEE",
+                required: true,
+                options: ["ADMIN", "DIRECTOR", "MANAGER", "EMPLOYEE"].map(
+                  (v) => ({ value: v, label: t(v) }),
+                ),
+              },
+              {
+                name: "departmentId",
+                label: "department",
+                required: true,
+                options:
+                  departments.data?.map((d) => ({
+                    value: d.id,
+                    label: d.name,
+                  })) ?? [],
+              },
+            ]}
+            onSave={async (data) => {
+              const created = await api.post("/users", data);
+              setCredential(created.data);
+              setModal(null);
+              await client.invalidateQueries({ queryKey: ["users"] });
+            }}
+          />
+        </Modal>
+      )}
+      {modal === "task" && (
+        <Modal title={t("newTask")} onClose={() => setModal(null)}>
+          <DataForm
+            fields={[
+              { name: "title", label: "title", required: true },
+              { name: "description", label: "description", type: "textarea" },
+              {
+                name: "departmentId",
+                label: "department",
+                required: true,
+                options:
+                  assignment.data?.map((d) => ({
+                    value: d.id,
+                    label: d.name,
+                  })) ?? [],
+              },
+              {
+                name: "assigneeId",
+                label: "assignee",
+                required: true,
+                options:
+                  assignment.data?.flatMap((d) =>
+                    d.users.map((u) => ({
+                      value: u.id,
+                      label: u.name + " · " + d.name,
+                    })),
+                  ) ?? [],
+              },
+              {
+                name: "dueAt",
+                label: "due",
+                type: "datetime-local",
+                required: true,
+              },
+              {
+                name: "priority",
+                label: "priority",
+                required: true,
+                options: ["LOW", "MEDIUM", "HIGH", "URGENT"].map((v) => ({
+                  value: v,
+                  label: t(v),
+                })),
+              },
+              {
+                name: "weight",
+                label: "weight",
+                type: "number",
+                min: 1,
+                max: 100,
+                required: true,
+              },
+              {
+                name: "recurrenceDays",
+                label: "recurrence",
+                type: "number",
+                min: 1,
+                max: 365,
+              },
+            ]}
+            onSave={(data) =>
+              save("/tasks", {
+                ...data,
+                dueAt: new Date(data.dueAt).toISOString(),
+                weight: Number(data.weight),
+                recurrenceDays: data.recurrenceDays
+                  ? Number(data.recurrenceDays)
+                  : null,
+              })
+            }
+          />
+        </Modal>
+      )}
+      {selected && (
+        <Modal
+          title={task?.title ?? t("loading")}
+          onClose={() => {
+            setSelected(null);
+            setReview("");
+          }}
+        >
+          {detail.isError ? (
+            <p className="error">{t("accessError")}</p>
+          ) : !task ? (
+            <p>{t("loading")}</p>
+          ) : (
+            <div className="task-detail">
+              <div className="detail-badges">
+                <Badge value={task.status} />
+                <Badge value={task.priority} />
+              </div>
+              <p className="description">{task.description}</p>
+              <dl>
+                <dt>{t("assignee")}</dt>
+                <dd>{task.assignee.name}</dd>
+                <dt>{t("department")}</dt>
+                <dd>{task.department.name}</dd>
+                <dt>{t("due")}</dt>
+                <dd>{new Date(task.dueAt).toLocaleString()}</dd>
+                <dt>{t("weight")}</dt>
+                <dd>{task.weight}</dd>
+              </dl>
+              <div className="task-actions">
+                {can("tasks") &&
+                  (task.assigneeId === user.id || admin) &&
+                  ["TODO", "REJECTED"].includes(task.status) && (
+                    <Button
+                      disabled={mutation.isPending}
+                      onClick={() =>
+                        mutate(
+                          "/tasks/" + task.id + "/status",
+                          { status: "IN_PROGRESS" },
+                          "patch",
+                        ).catch(() => {})
+                      }
+                    >
+                      {t("start")}
+                    </Button>
+                  )}
+                {can("tasks") &&
+                  (task.assigneeId === user.id || admin) &&
+                  task.status === "IN_PROGRESS" && (
+                    <Button
+                      disabled={mutation.isPending}
+                      onClick={() =>
+                        mutate(
+                          "/tasks/" + task.id + "/status",
+                          { status: "IN_REVIEW" },
+                          "patch",
+                        ).catch(() => {})
+                      }
+                    >
+                      {t("submit")}
+                    </Button>
+                  )}
+                {manager &&
+                  can("approvals") &&
+                  task.status === "IN_REVIEW" &&
+                  task.assigneeId !== user.id && (
+                    <>
+                      <label>
+                        {t("comment")}
+                        <textarea
+                          value={review}
+                          maxLength={2000}
+                          onChange={(e) => setReview(e.target.value)}
+                        />
+                      </label>
+                      <Button
+                        disabled={mutation.isPending}
+                        onClick={() =>
+                          mutate(
+                            "/tasks/" + task.id + "/status",
+                            { status: "COMPLETED", comment: review },
+                            "patch",
+                          ).catch(() => {})
+                        }
+                      >
+                        <CheckCheck size={16} />
+                        {t("approve")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={mutation.isPending}
+                        onClick={() =>
+                          mutate(
+                            "/tasks/" + task.id + "/status",
+                            { status: "REJECTED", comment: review },
+                            "patch",
+                          ).catch(() => {})
+                        }
+                      >
+                        {t("reject")}
+                      </Button>
+                    </>
+                  )}
+                {task.assigneeId === user.id && task.status === "IN_REVIEW" && (
+                  <p>{t("noSelfApproval")}</p>
+                )}
+              </div>
+              <h3>{t("decisions")}</h3>
+              {task.approvals?.length ? (
+                task.approvals.map((a) => (
+                  <article className="decision" key={a.id}>
+                    <Badge value={a.decision} />
+                    <strong>{a.reviewer.name}</strong>
+                    <time>{new Date(a.createdAt).toLocaleString()}</time>
+                    {a.comment && <p>{a.comment}</p>}
+                  </article>
+                ))
+              ) : (
+                <p>{t("noDecision")}</p>
+              )}
+              <h3>{t("attachments")}</h3>
+              {task.attachments?.map((a) => (
+                <button
+                  className="attachment"
+                  key={a.id}
+                  onClick={() => download("/attachments/" + a.id, a.name)}
+                >
+                  <Paperclip size={16} />
+                  {a.name}
+                  <Download size={16} />
+                </button>
+              ))}
+              {can("tasks") && (
+                <label className="upload-label">
+                  <Paperclip size={17} />
+                  {t("upload")}
+                  <small>PDF, PNG, JPEG · 10 MB</small>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const data = new FormData();
+                      data.append("file", f);
+                      try {
+                        await mutate(
+                          "/tasks/" + task.id + "/attachments",
+                          data,
+                        );
+                      } catch {}
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+              <h3>{t("history")}</h3>
+              <div className="timeline">
+                {task.history?.map((h) => (
+                  <div key={h.id}>
+                    <span />
+                    <p>
+                      {h.action}
+                      <small>{new Date(h.createdAt).toLocaleString()}</small>
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}
