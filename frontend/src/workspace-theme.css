@@ -319,6 +319,34 @@ body {
   margin-top: 8px;
   color: var(--muted);
 }
+.about-panel a {
+  margin-top: 16px;
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+}
+dialog.task-action-modal {
+  max-width: 420px;
+}
+.task-action-title {
+  color: var(--ink);
+  margin: 12px 0 20px;
+  overflow-wrap: anywhere;
+}
+.task-action-loading,
+.task-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.task-action-loading {
+  color: var(--ink);
+  min-height: 40px;
+}
+.task-action-buttons {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
 .login-content > .login-recovery {
   margin: 16px 0 0;
   font-size: 0.875rem;

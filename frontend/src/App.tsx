@@ -2,6 +2,7 @@ import { DataForm } from "./components/DataForm";
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   lazy,
   Suspense,
@@ -39,6 +40,7 @@ import {
   TriangleAlert,
   Paperclip,
   LoaderCircle,
+  Send,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -79,19 +81,36 @@ const nav = [
   ["about", Info],
 ] as const;
 
+const taskActionLabels = {
+  create: ["newTask", "creatingTask"],
+  start: ["start", "startingTask"],
+  submit: ["submit", "submittingTask"],
+  requestChanges: ["reject", "requestingTaskChanges"],
+} as const;
+
+type TaskAction = {
+  kind: keyof typeof taskActionLabels;
+  taskTitle: string;
+  run: () => Promise<void>;
+};
+
 function Modal({
   title,
   onClose,
   children,
+  className,
 }: {
   title: string;
-  onClose: () => void;
+  onClose?: () => void;
   children: ReactNode;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
-  useEffect(() => {
-    ref.current?.showModal();
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
   }, []);
   return (
     <dialog
@@ -99,21 +118,23 @@ function Modal({
       onCancel={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onClose?.();
       }}
       aria-label={title}
-      className="modal"
+      className={className ? `modal ${className}` : "modal"}
     >
       <div className="modal-head">
         <h2>{title}</h2>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={onClose}
-          aria-label={t("close")}
-        >
-          <X size={20} />
-        </Button>
+        {onClose && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onClose}
+            aria-label={t("close")}
+          >
+            <X size={20} />
+          </Button>
+        )}
       </div>
       {children}
     </dialog>
@@ -1029,6 +1050,9 @@ function Workspace() {
   }, []);
   const [modal, setModal] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [taskAction, setTaskAction] = useState<TaskAction | null>(null);
+  const [taskActionPending, setTaskActionPending] = useState(false);
+  const [taskActionError, setTaskActionError] = useState("");
   const referenceInput = useRef<HTMLInputElement>(null);
   const boardActive = view === "tasks" && taskLayout === "board";
   const [page, setPage] = useState(1);
@@ -1213,7 +1237,16 @@ function Workspace() {
       data?: unknown;
       method?: string;
     }) => (await api.request({ url, data, method })).data,
-    onSuccess: (_data, { url }) => {
+    onSuccess: (data, { url }) => {
+      if (selected && url === `/tasks/${selected}/status`) {
+        const { status, completedAt } = data as Pick<
+          Task,
+          "status" | "completedAt"
+        >;
+        client.setQueryData<Task>(["task", selected], (current) =>
+          current && { ...current, status, completedAt },
+        );
+      }
       void invalidateForChange(client, url);
       setToast(t("createSuccess"));
     },
@@ -1225,6 +1258,42 @@ function Workspace() {
   const save = async (url: string, data: unknown) => {
     await mutate(url, data);
     setModal(null);
+  };
+  const closeTaskAction = () => {
+    setTaskAction(null);
+    setTaskActionError("");
+  };
+  const confirmTaskAction = async () => {
+    if (!taskAction || taskActionPending) return;
+    setTaskActionPending(true);
+    setTaskActionError("");
+    try {
+      await taskAction.run();
+      closeTaskAction();
+    } catch (error) {
+      setTaskActionError(errorText(error));
+    } finally {
+      setTaskActionPending(false);
+    }
+  };
+  const confirmStatusChange = (
+    task: Task,
+    kind: Exclude<TaskAction["kind"], "create">,
+    status: "IN_PROGRESS" | "IN_REVIEW" | "REJECTED",
+  ) => {
+    const requestingChanges = status === "REJECTED";
+    setTaskAction({
+      kind,
+      taskTitle: task.title,
+      run: async () => {
+        await mutate(
+          `/tasks/${task.id}/status`,
+          requestingChanges ? { status, comment: review } : { status },
+          "patch",
+        );
+        if (requestingChanges) setReview("");
+      },
+    });
   };
   const download = async (url: string, name: string) => {
     try {
@@ -2108,9 +2177,19 @@ function Workspace() {
                 </section>
               )}
               {view === "about" && (
-                <section className="panel about-panel" lang="en">
-                  <p>Made By IT Deverloper Thoeun SokHeng</p>
-                  <p>Version 0.5</p>
+                <section className="panel about-panel">
+                  <p lang="en">Made By IT Deverloper Thoeun SokHeng</p>
+                  <p lang="en">Version 0.5</p>
+                  <Button asChild>
+                    <a
+                      href="https://t.me/+zTqSeiGIY2JjNjdl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <Send size={16} aria-hidden="true" />
+                      {t("telegramGroupAlerts")}
+                    </a>
+                  </Button>
                 </section>
               )}
               {view === "settings" && (
@@ -2441,14 +2520,21 @@ function Workspace() {
                   : null,
               };
               const file = referenceInput.current?.files?.[0];
-              if (!file) return save("/tasks", payload);
-              if (file.size > attachmentLimitMb * 1024 * 1024) {
-                throw t("fileTooLarge", { limit: attachmentLimitMb });
+              let body: typeof payload | FormData = payload;
+              if (file) {
+                if (file.size > attachmentLimitMb * 1024 * 1024) {
+                  throw t("fileTooLarge", { limit: attachmentLimitMb });
+                }
+                const form = new FormData();
+                form.append("task", JSON.stringify(payload));
+                form.append("file", file);
+                body = form;
               }
-              const form = new FormData();
-              form.append("task", JSON.stringify(payload));
-              form.append("file", file);
-              await save("/tasks", form);
+              setTaskAction({
+                kind: "create",
+                taskTitle: data.title,
+                run: () => save("/tasks", body),
+              });
             }}
           >
             <label className="task-reference-field">
@@ -2515,11 +2601,7 @@ function Workspace() {
                     <Button
                       disabled={mutation.isPending}
                       onClick={() =>
-                        mutate(
-                          "/tasks/" + task.id + "/status",
-                          { status: "IN_PROGRESS" },
-                          "patch",
-                        ).catch(() => {})
+                        confirmStatusChange(task, "start", "IN_PROGRESS")
                       }
                     >
                       {t("start")}
@@ -2531,11 +2613,7 @@ function Workspace() {
                     <Button
                       disabled={mutation.isPending}
                       onClick={() =>
-                        mutate(
-                          "/tasks/" + task.id + "/status",
-                          { status: "IN_REVIEW" },
-                          "patch",
-                        ).catch(() => {})
+                        confirmStatusChange(task, "submit", "IN_REVIEW")
                       }
                     >
                       {t("submit")}
@@ -2571,11 +2649,7 @@ function Workspace() {
                         variant="outline"
                         disabled={mutation.isPending}
                         onClick={() =>
-                          mutate(
-                            "/tasks/" + task.id + "/status",
-                            { status: "REJECTED", comment: review },
-                            "patch",
-                          ).catch(() => {})
+                          confirmStatusChange(task, "requestChanges", "REJECTED")
                         }
                       >
                         {t("reject")}
@@ -2644,6 +2718,44 @@ function Workspace() {
                 ))}
               </div>
             </div>
+          )}
+        </Modal>
+      )}
+      {taskAction && (
+        <Modal
+          title={t("confirmTaskAction")}
+          onClose={taskActionPending ? undefined : closeTaskAction}
+          className="task-action-modal"
+        >
+          <p className="task-action-title">{taskAction.taskTitle}</p>
+          <div role="status">
+            {taskActionPending && (
+              <div
+                className="task-action-loading"
+                tabIndex={-1}
+                ref={(element) => element?.focus({ preventScroll: true })}
+              >
+                <LoaderCircle size={20} className="spin" aria-hidden="true" />
+                {t(taskActionLabels[taskAction.kind][1])}
+              </div>
+            )}
+          </div>
+          {!taskActionPending && (
+            <>
+              {taskActionError && (
+                <p className="error" role="alert">
+                  {taskActionError}
+                </p>
+              )}
+              <div className="task-action-buttons">
+                <Button variant="outline" onClick={closeTaskAction}>
+                  {t("cancel")}
+                </Button>
+                <Button onClick={confirmTaskAction}>
+                  {t(taskActionLabels[taskAction.kind][0])}
+                </Button>
+              </div>
+            </>
           )}
         </Modal>
       )}

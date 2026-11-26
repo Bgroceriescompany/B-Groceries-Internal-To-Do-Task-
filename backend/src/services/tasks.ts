@@ -5,7 +5,7 @@ import { taskInput } from "../validators/index.js";
 import {
   createTaskAttachment,
   taskInclude,
-  taskRepository,
+  taskScope,
   type TaskAttachmentData,
 } from "../repositories/tasks.js";
 import { ensure } from "../utils/errors.js";
@@ -36,6 +36,7 @@ export async function createTask(
       active: true,
       departmentId: input.departmentId,
     },
+    select: { name: true },
   });
   ensure(assignee, 400, "Assignee must belong to the task department");
   const result = await db.$transaction(async (tx) => {
@@ -80,7 +81,18 @@ export async function transition(
   comment: string,
   actor: Request["user"],
 ) {
-  const task = await taskRepository.find(id, actor);
+  const task = await db.task.findFirst({
+    where: { id, ...taskScope(actor) },
+    select: {
+      id: true,
+      title: true,
+      status: true,
+      assigneeId: true,
+      departmentId: true,
+      assignee: { select: { name: true } },
+      creator: { select: { name: true } },
+    },
+  });
   ensure(task, 404, "Task not found");
   const review = status === "COMPLETED" || status === "REJECTED";
   if (review) {
@@ -110,14 +122,14 @@ export async function transition(
     );
   }
   const result = await db.$transaction(async (tx) => {
-    const changed = await tx.task.updateMany({
+    const [updated] = await tx.task.updateManyAndReturn({
       where: { id, status: task.status },
       data: {
         status,
         completedAt: status === "COMPLETED" ? new Date() : null,
       },
     });
-    ensure(changed.count === 1, 409, "Task changed. Refresh and try again");
+    ensure(updated, 409, "Task changed. Refresh and try again");
     const history = await tx.taskHistory.create({
       data: {
         taskId: id,
@@ -147,21 +159,19 @@ export async function transition(
             select: { id: true },
           })
         ).map((u) => u.id);
-    const notifications = await Promise.all(
-      recipients.map((userId) =>
-        tx.notification.create({
-          data: {
+    const notifications = recipients.length
+      ? await tx.notification.createManyAndReturn({
+          data: recipients.map((userId) => ({
             userId,
             taskId: task.id,
             message: task.title + ": " + status,
-          },
-        }),
-      ),
-    );
+          })),
+        })
+      : [];
     return {
       notifications,
       time: history.createdAt,
-      task: await tx.task.findUnique({ where: { id } }),
+      task: updated,
     };
   });
   result.notifications.forEach((n) => emitNotification(n.userId, n));
