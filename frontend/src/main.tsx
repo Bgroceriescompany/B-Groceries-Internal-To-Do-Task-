@@ -6,7 +6,7 @@ import "./styles.css";
 import "./mapping-theme.css";
 import "./store-navigation.css";
 import "./workspace-theme.css";
-import App from "./App";
+import App from "./SessionGate";
 const client = new QueryClient({
   defaultOptions: {
     queries: { retry: 1, staleTime: 15000, refetchOnWindowFocus: true },

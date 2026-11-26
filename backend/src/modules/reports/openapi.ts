@@ -4,6 +4,14 @@ const endpoints = [
   ["post", "/auth/refresh", "Rotate refresh cookie"],
   ["post", "/auth/logout", "Sign out"],
   ["get", "/auth/me", "Current user"],
+  ["get", "/auth/session", "Current session and inactivity deadline"],
+  ["post", "/auth/activity", "Record explicit user activity"],
+  [
+    "patch",
+    "/auth/session",
+    "Set idle logout to 1, 3, or 5 minutes",
+    "SessionSettings",
+  ],
   ["post", "/auth/password", "Change password", "Password"],
   ["get", "/tasks", "List scoped tasks"],
   ["post", "/tasks", "Assign task", "TaskInput"],
@@ -186,7 +194,7 @@ export const openapi = {
     title: "Bgroceries Performance API",
     version: "1.0.0",
     description:
-      "15 minute bearer tokens. Rotating HttpOnly refresh cookie. Manager access scoped to department. No self approval. page/limit pagination; task filters: search/status/departmentId/sort/order.",
+      "5 minute session-bound bearer tokens. Rotating HttpOnly refresh cookie. Server-enforced 1, 3, or 5 minute inactivity timeout and 8 hour absolute session limit. Only POST /auth/activity renews idle time. Manager access scoped to department. No self approval. page/limit pagination; task filters: search/status/departmentId/sort/order.",
   },
   servers: [{ url: "/api" }],
   paths,
@@ -195,6 +203,14 @@ export const openapi = {
       bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
     },
     schemas: {
+      SessionSettings: {
+        type: "object",
+        additionalProperties: false,
+        required: ["idleTimeoutMinutes"],
+        properties: {
+          idleTimeoutMinutes: { type: "integer", enum: [1, 3, 5] },
+        },
+      },
       Login: {
         type: "object",
         required: ["email", "password"],

@@ -3,7 +3,7 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { auth, roles } from "../middleware/auth.js";
 import { loginInput } from "../validators/index.js";
-import { login, logout, rotate } from "../services/auth.js";
+import { login, hashToken, rotate } from "../services/auth.js";
 import { db, env, origins } from "../config/index.js";
 import { ensure } from "../utils/errors.js";
 import * as c from "../controllers/api.js";
@@ -15,13 +15,22 @@ import {
 } from "../modules/tasks/uploads.js";
 import { access, available, modules } from "../modules/roles/access.js";
 import { io } from "../sockets/index.js";
+import {
+  sessionInfo,
+  sessionLifetimeMs,
+  verifyAccessClaims,
+  requireLiveSession,
+  revokeSessionFamily,
+} from "../services/sessions.js";
+import { publicUser } from "../services/auth.js";
+import { sendTelegramAlert } from "../services/telegram.js";
 export const router = Router();
 const cookieOptions = {
   httpOnly: true,
   secure: env.NODE_ENV === "production",
   sameSite: "strict" as const,
   path: "/api/auth",
-  maxAge: 7 * 86400000,
+  maxAge: sessionLifetimeMs,
 };
 router.use((req, res, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -44,24 +53,140 @@ router.post(
   async (req, res) => {
     const data = loginInput.parse(req.body);
     const result = await login(data.email, data.password);
-    res
-      .cookie("refresh", result.refresh, cookieOptions)
-      .json({ user: result.user, accessToken: result.accessToken });
+    res.cookie("refresh", result.refresh, cookieOptions).json({
+      user: result.user,
+      accessToken: result.accessToken,
+      session: result.session,
+    });
   },
 );
 router.post("/auth/refresh", async (req, res) => {
-  const result = await rotate(z.string().min(1).parse(req.cookies.refresh));
+  if (!/^[a-f0-9]{96}$/.test(req.cookies.refresh ?? "")) {
+    res.clearCookie("refresh", cookieOptions);
+    return res.status(401).json({ message: "Please sign in again" });
+  }
+  let result;
+  try {
+    result = await rotate(req.cookies.refresh);
+  } catch (err) {
+    res.clearCookie("refresh", cookieOptions);
+    throw err;
+  }
   res
-    .cookie("refresh", result.refresh, cookieOptions)
-    .json({ user: result.user, accessToken: result.accessToken });
+    .cookie("refresh", result.refresh, {
+      ...cookieOptions,
+      maxAge: Math.max(
+        0,
+        new Date(result.session.absoluteExpiresAt).getTime() - Date.now(),
+      ),
+    })
+    .json({
+      user: result.user,
+      accessToken: result.accessToken,
+      session: result.session,
+    });
 });
 router.post("/auth/logout", async (req, res) => {
-  if (typeof req.cookies.refresh === "string" && req.cookies.refresh) {
-    await logout(req.cookies.refresh);
+  const families = new Set<string>();
+  if (/^[a-f0-9]{96}$/.test(req.cookies.refresh ?? "")) {
+    const session = await db.session.findUnique({
+      where: { tokenHash: hashToken(req.cookies.refresh) },
+    });
+    if (session) families.add(session.familyId);
+  }
+  try {
+    const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+    if (token) families.add(verifyAccessClaims(token).sid);
+  } catch {
+    /* An invalid access token must not prevent cookie-session logout. */
+  }
+  for (const familyId of families) {
+    const active = await db.session.findFirst({
+      where: {
+        familyId,
+        revokedAt: null,
+        family: { revokedAt: null },
+        expiresAt: { gt: new Date() },
+      },
+      select: { user: { select: { name: true } } },
+    });
+    await revokeSessionFamily(familyId);
+    io?.in(`session:${familyId}`).disconnectSockets(true);
+    if (active)
+      await sendTelegramAlert({
+        name: active.user.name,
+        status: "Logged out",
+        time: new Date(),
+        kind: "New",
+      });
   }
   res.clearCookie("refresh", cookieOptions).json({ ok: true });
 });
 router.use(auth);
+router.get("/auth/session", (req, res) =>
+  res.json({ session: sessionInfo(req.authSession, req.authSession.user) }),
+);
+router.post("/auth/activity", async (req, res) => {
+  const { activityAgeMs } = z
+    .object({ activityAgeMs: z.number().int().min(0).max(15000).default(0) })
+    .strict()
+    .parse(req.body ?? {});
+  // Ordinary API traffic, refreshes, and socket pings never renew idle time.
+  let current = req.authSession;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const now = new Date();
+    const activityAt = new Date(
+      Math.max(current.lastActivityAt.getTime(), now.getTime() - activityAgeMs),
+    );
+    const updated = await db.session.updateMany({
+      where: {
+        id: current.id,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        lastActivityAt: {
+          gt: new Date(now.getTime() - current.user.idleTimeoutMinutes * 60000),
+          lte: activityAt,
+        },
+      },
+      data: { lastActivityAt: activityAt },
+    });
+    if (updated.count === 1) {
+      const latest = await requireLiveSession(
+        current.familyId,
+        req.user.id,
+        current.user.credentialVersion,
+      );
+      return res.json({ session: sessionInfo(latest, latest.user) });
+    }
+    current = await requireLiveSession(
+      current.familyId,
+      req.user.id,
+      current.user.credentialVersion,
+    );
+  }
+  res.status(401).json({ message: "Please sign in again" });
+});
+router.patch("/auth/session", async (req, res) => {
+  const { idleTimeoutMinutes } = z
+    .object({
+      idleTimeoutMinutes: z.union([z.literal(1), z.literal(3), z.literal(5)]),
+    })
+    .strict()
+    .parse(req.body);
+  const user = await db.user.update({
+    where: { id: req.user.id },
+    data: { idleTimeoutMinutes },
+  });
+  const current = await requireLiveSession(
+    req.authSession.familyId,
+    user.id,
+    user.credentialVersion,
+  );
+  res.json({
+    user: await publicUser(user),
+    session: sessionInfo(current, user),
+  });
+});
 router.get("/auth/me", async (req, res) => {
   res.json(req.user);
 });
@@ -105,10 +230,15 @@ router.post("/auth/password", async (req, res) => {
       where: { userId: u.id },
       data: { revokedAt: new Date() },
     });
+    await tx.sessionFamily.updateMany({
+      where: { userId: u.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
     await tx.audit.create({
       data: { actorId: u.id, action: "PASSWORD_CHANGED", entityId: u.id },
     });
   });
+  io?.in(u.id).disconnectSockets(true);
   res.clearCookie("refresh", cookieOptions).json({ ok: true });
 });
 router.use(async (req, res, next) => {

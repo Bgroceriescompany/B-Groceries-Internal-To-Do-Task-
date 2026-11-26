@@ -1,6 +1,14 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 const en = {
+  autoLogout: "Automatic logout",
+  autoLogoutHelp:
+    "Sign out after no mouse, keyboard, touch, or scroll activity. This preference applies to your sessions. Default: 3 minutes.",
+  idleMinutes_one: "{{count}} minute",
+  idleMinutes_other: "{{count}} minutes",
+  savingSession: "Saving session preference...",
+  idleSignedOut: "You were signed out after inactivity. Please sign in again.",
+  sessionExpired: "Your session has ended. Please sign in again.",
   unreadNotifications: "Unread notifications",
   navigationLayout: "Navigation layout",
   headerOption: "Header",
@@ -186,6 +194,13 @@ const en = {
   darkTheme: "Switch to dark theme",
 };
 const km: Record<string, string> = {
+  autoLogout: "ចាកចេញដោយស្វ័យប្រវត្តិ",
+  autoLogoutHelp:
+    "ចាកចេញនៅពេលគ្មានសកម្មភាពកណ្ដុរ ក្ដារចុច ការប៉ះ ឬការរមូរ។ ជម្រើសនេះអនុវត្តចំពោះវគ្គប្រើប្រាស់របស់អ្នក។ លំនាំដើម៖ ៣ នាទី។",
+  idleMinutes: "{{count}} នាទី",
+  savingSession: "កំពុងរក្សាទុកជម្រើស...",
+  idleSignedOut: "អ្នកត្រូវបានចាកចេញដោយសារគ្មានសកម្មភាព។ សូមចូលម្ដងទៀត។",
+  sessionExpired: "វគ្គប្រើប្រាស់របស់អ្នកបានបញ្ចប់។ សូមចូលម្ដងទៀត។",
   unreadNotifications: "ការជូនដំណឹងមិនទាន់អាន",
   navigationLayout: "ប្លង់រុករក",
   headerOption: "របារខាងលើ",

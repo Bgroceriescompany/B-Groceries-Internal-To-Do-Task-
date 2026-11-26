@@ -109,11 +109,16 @@ export const updateUser: RequestHandler = async (req, res) => {
           departmentId: true,
         },
       });
-      if (Object.keys(data).some((k) => k !== "position"))
+      if (Object.keys(data).some((k) => k !== "position")) {
         await tx.session.updateMany({
           where: { userId, revokedAt: null },
           data: { revokedAt: new Date() },
         });
+        await tx.sessionFamily.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
       await tx.audit.create({
         data: {
           actorId: req.user.id,

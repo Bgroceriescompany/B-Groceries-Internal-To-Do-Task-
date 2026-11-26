@@ -1,9 +1,14 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { DataForm } from "./components/DataForm";
+import {
+  useState,
+  useEffect,
+  useRef,
+  lazy,
+  Suspense,
+  type ReactNode,
+} from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
 import { io } from "socket.io-client";
 import {
   LayoutDashboard,
@@ -36,22 +41,26 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  PieChart,
-  Pie,
-  Cell,
-} from "recharts";
 import DashboardClock from "./components/DashboardClock";
+import { invalidateForChange, invalidateTaskData } from "./queryUpdates";
+import { useDebouncedValue } from "./useDebouncedValue";
 import { Button } from "./components/ui/button";
-import { api, useAuth, restore, errorText, type Task, type User } from "./api";
-const colors = ["#8292ac", "#38bdf8", "#ffb547", "#77bc1f", "#fb7185"];
+import {
+  api,
+  useAuth,
+  logout,
+  errorText,
+  type Task,
+  type User,
+  type SessionInfo,
+} from "./api";
+import {
+  Brand,
+  Language,
+  useThemePreference,
+  ThemeToggle,
+} from "./components/Account";
+const DashboardCharts = lazy(() => import("./components/DashboardCharts"));
 const attachmentTypes = "application/pdf,image/png,image/jpeg";
 const attachmentLimitMb =
   import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ? 4 : 10;
@@ -68,65 +77,6 @@ const nav = [
   ["settings", Settings],
 ] as const;
 
-function Brand() {
-  return (
-    <div className="brand">
-      <img src="/brand/Logo1.png" alt="B’GROCERIES" width={140} height={36} />
-    </div>
-  );
-}
-function Language() {
-  const { i18n, t } = useTranslation();
-  return (
-    <div className="language-switch" role="group" aria-label={t("language")}>
-      <button
-        type="button"
-        lang="en"
-        aria-pressed={i18n.language === "en"}
-        onClick={() => i18n.changeLanguage("en")}
-      >
-        EN
-      </button>
-      <button
-        type="button"
-        lang="km"
-        aria-pressed={i18n.language === "km"}
-        onClick={() => i18n.changeLanguage("km")}
-      >
-        ខ្មែរ
-      </button>
-    </div>
-  );
-}
-function useThemePreference() {
-  const [light, setLight] = useState(
-    () => localStorage.getItem("kpi-theme") === "light",
-  );
-  useEffect(() => {
-    document.documentElement.dataset.theme = light ? "light" : "dark";
-    localStorage.setItem("kpi-theme", light ? "light" : "dark");
-  }, [light]);
-  return { light, setLight };
-}
-function ThemeToggle({
-  light,
-  setLight,
-}: ReturnType<typeof useThemePreference>) {
-  const { t } = useTranslation();
-  const label = t(light ? "darkTheme" : "lightTheme");
-  return (
-    <Button
-      variant="outline"
-      size="icon"
-      className="theme-toggle"
-      onClick={() => setLight(!light)}
-      aria-label={label}
-      title={label}
-    >
-      {light ? <Moon size={16} /> : <Sun size={16} />}
-    </Button>
-  );
-}
 function Modal({
   title,
   onClose,
@@ -180,104 +130,6 @@ function Empty() {
 function Badge({ value }: { value: string }) {
   const { t } = useTranslation();
   return <span className={"badge " + value.toLowerCase()}>{t(value)}</span>;
-}
-type Field = {
-  name: string;
-  label: string;
-  type?: string;
-  initial?: string;
-  options?: { value: string; label: string }[];
-  required?: boolean;
-  min?: number;
-  max?: number;
-};
-function DataForm({
-  fields,
-  onSave,
-  submit = "save",
-  children,
-}: {
-  fields: Field[];
-  onSave: (data: Record<string, any>) => Promise<void>;
-  submit?: string;
-  children?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const [error, setError] = useState("");
-  const shape: Record<string, z.ZodString> = {};
-  for (const f of fields) {
-    let v: z.ZodString = f.type === "email" ? z.string().email() : z.string();
-    if (f.required && f.type !== "email") v = z.string().min(1, t("select"));
-    if (f.type === "password")
-      v = z
-        .string()
-        .min(f.name === "currentPassword" ? 1 : 12)
-        .max(128);
-    shape[f.name] = v;
-  }
-  const form = useForm<Record<string, string>>({
-    resolver: zodResolver(z.object(shape)),
-    defaultValues: Object.fromEntries(
-      fields.map((f) => [f.name, f.initial ?? ""]),
-    ),
-  });
-  return (
-    <form
-      className="data-form"
-      onSubmit={form.handleSubmit(async (values) => {
-        try {
-          setError("");
-          await onSave(values);
-        } catch (e) {
-          setError(errorText(e));
-        }
-      })}
-    >
-      {fields.map((f) => (
-        <label key={f.name}>
-          {t(f.label)}
-          {f.options ? (
-            <select {...form.register(f.name)} required={f.required}>
-              <option value="">{t("select")}</option>
-              {f.options.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          ) : f.type === "textarea" ? (
-            <textarea {...form.register(f.name)} rows={3} />
-          ) : (
-            <input
-              {...form.register(f.name)}
-              type={f.type || "text"}
-              required={f.required}
-              min={f.min}
-              max={f.max}
-              autoComplete={f.type === "password" ? "new-password" : undefined}
-            />
-          )}{" "}
-          {form.formState.errors[f.name] && (
-            <small className="error">
-              {String(form.formState.errors[f.name]?.message)}
-            </small>
-          )}
-        </label>
-      ))}
-      {children}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <Button disabled={form.formState.isSubmitting}>
-        {form.formState.isSubmitting && (
-          <LoaderCircle size={16} className="spin" />
-        )}
-        {t(submit)}
-      </Button>
-    </form>
-  );
 }
 function AttachmentPreview({
   file,
@@ -379,54 +231,6 @@ function TaskAttachments({
     </>
   );
 }
-function Login() {
-  const theme = useThemePreference();
-  const { t } = useTranslation();
-  return (
-    <div className="login">
-      <section className="login-story">
-        <Brand />
-        <div>
-          <span className="eyebrow">{t("brandCaption")}</span>
-          <h1>{t("accountability")}</h1>
-          <p>{t("brandSub")}</p>
-        </div>
-        <small>B’GROCERIES · INTERNAL WORKSPACE</small>
-      </section>
-      <section className="login-form">
-        <div className="login-language">
-          <ThemeToggle {...theme} />
-          <Language />
-        </div>
-        <div className="login-content">
-          <Brand />
-          <h1>{t("signInTitle")}</h1>
-          <p>{t("signInSub")}</p>
-          <DataForm
-            fields={[
-              { name: "email", label: "email", type: "email", required: true },
-              {
-                name: "password",
-                label: "password",
-                type: "password",
-                required: true,
-              },
-            ]}
-            submit="signIn"
-            onSave={async (values) => {
-              const r = await api.post("/auth/login", values);
-              useAuth.getState().set(r.data.user, r.data.accessToken);
-            }}
-          />
-        </div>
-        <small>
-          <ShieldCheck size={16} />
-          {t("scope")}
-        </small>
-      </section>
-    </div>
-  );
-}
 function TaskColumn({
   status,
   search,
@@ -443,9 +247,10 @@ function TaskColumn({
   const limit = 10;
   const query = useQuery<{ items: Task[]; total: number }>({
     queryKey: ["task-board", status, search, sort, page],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await api.get("/tasks", {
+          signal,
           params: { status, search, sort, page, limit },
         })
       ).data,
@@ -614,23 +419,61 @@ function Pagination({
   );
 }
 export default function App() {
-  const [ready, setReady] = useState(false);
-  const user = useAuth((s) => s.user);
-  useEffect(() => {
-    restore().finally(() => setReady(true));
-  }, []);
-  if (!ready)
-    return (
-      <div className="boot">
-        <LoaderCircle className="spin" /> B’GROCERIES
+  const user = useAuth((state) => state.user);
+  if (!user) return null;
+  return user.mustChangePassword ? <FirstPassword /> : <Workspace />;
+}
+function SessionSettings() {
+  const { t } = useTranslation();
+  const session = useAuth((state) => state.session);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <fieldset className="settings-choice" disabled={saving}>
+      <legend>{t("autoLogout")}</legend>
+      <p>{t("autoLogoutHelp")}</p>
+      <div>
+        {([1, 3, 5] as const).map((minutes) => (
+          <button
+            type="button"
+            key={minutes}
+            aria-pressed={session?.idleTimeoutMinutes === minutes}
+            onClick={async () => {
+              setSaving(true);
+              setError("");
+              try {
+                const { data } = await api.patch<{
+                  user: User;
+                  session: SessionInfo;
+                }>("/auth/session", { idleTimeoutMinutes: minutes });
+                if (useAuth.getState().session?.id !== data.session.id) return;
+                useAuth.setState({ user: data.user, session: data.session });
+                if (typeof BroadcastChannel !== "undefined") {
+                  const channel = new BroadcastChannel("bgroceries-session");
+                  channel.postMessage({
+                    type: "session",
+                    session: data.session,
+                  });
+                  channel.close();
+                }
+              } catch (err) {
+                setError(errorText(err));
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            <Clock size={22} />
+            {t("idleMinutes", { count: minutes })}
+            {session?.idleTimeoutMinutes === minutes && (
+              <CheckCircle2 size={16} />
+            )}
+          </button>
+        ))}
       </div>
-    );
-  return user?.mustChangePassword ? (
-    <FirstPassword />
-  ) : user ? (
-    <Workspace />
-  ) : (
-    <Login />
+      {saving && <p role="status">{t("savingSession")}</p>}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
   );
 }
 function FirstPassword() {
@@ -663,9 +506,7 @@ function FirstPassword() {
         <Button
           variant="ghost"
           onClick={async () => {
-            await api.post("/auth/logout");
-            client.clear();
-            useAuth.getState().set(null, null);
+            await logout();
           }}
         >
           {t("signOut")}
@@ -1141,6 +982,7 @@ function Workspace() {
   const boardActive = view === "tasks" && taskLayout === "board";
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search);
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState("dueAt");
   const [toast, setToast] = useState("");
@@ -1180,7 +1022,7 @@ function Workspace() {
       return;
     const socket = io(import.meta.env.VITE_BACKEND_ORIGIN, { auth: { token } });
     socket.on("notification", (notice: { message?: string }) => {
-      client.invalidateQueries();
+      void invalidateTaskData(client);
       setToast(notice.message || t("notification"));
     });
     return () => {
@@ -1188,7 +1030,7 @@ function Workspace() {
     };
   }, [token, client, t]);
   const stats = useQuery({
-    queryKey: ["stats", view === "kpis"],
+    queryKey: ["stats"],
     enabled: ["overview", "kpis"].includes(view),
     queryFn: async () =>
       (await api.get(view === "kpis" ? "/kpis" : "/dashboards")).data,
@@ -1208,7 +1050,7 @@ function Workspace() {
   });
   const members = useQuery<{ items: User[]; total: number }>({
     enabled: view === "employees",
-    queryKey: ["users", view === "employees" ? page : 1, view === "employees"],
+    queryKey: ["users", view === "employees" ? page : 1],
     queryFn: async () =>
       (
         await api.get("/users", {
@@ -1227,14 +1069,23 @@ function Workspace() {
     queryFn: async () => (await api.get("/assignment")).data,
   });
   const tasks = useQuery<{ items: Task[]; total: number }>({
-    queryKey: ["tasks", view, page, search, status, sort],
-    queryFn: async () =>
+    queryKey: [
+      "tasks",
+      view === "approvals" ? "/approvals" : "/tasks",
+      view === "overview" ? 1 : page,
+      view === "overview" ? 5 : 20,
+      debouncedSearch,
+      status,
+      sort,
+    ],
+    queryFn: async ({ signal }) =>
       (
         await api.get(view === "approvals" ? "/approvals" : "/tasks", {
+          signal,
           params: {
             page: view === "overview" ? 1 : page,
             limit: view === "overview" ? 5 : 20,
-            search,
+            search: debouncedSearch,
             status:
               view === "approvals"
                 ? status || "IN_REVIEW"
@@ -1293,8 +1144,8 @@ function Workspace() {
       data?: unknown;
       method?: string;
     }) => (await api.request({ url, data, method })).data,
-    onSuccess: () => {
-      client.invalidateQueries();
+    onSuccess: (_data, { url }) => {
+      void invalidateForChange(client, url);
       setToast(t("createSuccess"));
     },
     onError: (e) => setToast(errorText(e)),
@@ -1422,9 +1273,7 @@ function Workspace() {
       aria-label={t("signOut")}
       onClick={async () => {
         try {
-          await api.post("/auth/logout");
-          useAuth.getState().set(null, null);
-          client.clear();
+          await logout();
         } catch (e) {
           setToast(errorText(e));
         }
@@ -1627,123 +1476,16 @@ function Workspace() {
                       </article>
                     ))}
                   </div>
-                  <div className="charts-grid">
-                    <section className="panel">
-                      <div className="panel-heading">
-                        <div>
-                          <h2>{t("departmentPerformance")}</h2>
-                          <p>{t("completionFormula")}</p>
-                        </div>
-                        <ChartNoAxesCombined size={20} />
+                  <Suspense
+                    fallback={
+                      <div className="charts-grid" aria-busy="true">
+                        <div className="panel chart" />
+                        <div className="panel chart" />
                       </div>
-                      {stats.data?.departments?.length ? (
-                        <div className="chart">
-                          <ResponsiveContainer width="100%" height={240}>
-                            <BarChart
-                              data={stats.data.departments}
-                              margin={{
-                                top: 10,
-                                right: 10,
-                                left: -20,
-                                bottom: 0,
-                              }}
-                            >
-                              <CartesianGrid
-                                vertical={false}
-                                stroke="var(--border)"
-                              />
-                              <XAxis
-                                dataKey="name"
-                                tickLine={false}
-                                axisLine={false}
-                                fontSize={12}
-                              />
-                              <YAxis
-                                domain={[0, 100]}
-                                tickLine={false}
-                                axisLine={false}
-                                fontSize={12}
-                                unit="%"
-                              />
-                              <Tooltip
-                                contentStyle={{
-                                  background: "var(--surface)",
-                                  borderColor: "var(--border)",
-                                  color: "var(--ink)",
-                                }}
-                                itemStyle={{ color: "var(--ink)" }}
-                                formatter={(v: any) => v + "%"}
-                              />
-                              <Bar
-                                dataKey="completionRate"
-                                name={t("completionRate")}
-                                fill="var(--primary)"
-                                radius={[5, 5, 0, 0]}
-                                maxBarSize={44}
-                              />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </div>
-                      ) : (
-                        <Empty />
-                      )}
-                    </section>
-                    <section className="panel">
-                      <div className="panel-heading">
-                        <h2>{t("taskDistribution")}</h2>
-                        <ClipboardList size={19} />
-                      </div>
-                      {stats.data?.total ? (
-                        <div className="donut-wrap">
-                          <div className="donut-chart">
-                            <ResponsiveContainer width="100%" height={190}>
-                              <PieChart>
-                                <Pie
-                                  data={stats.data.statuses}
-                                  dataKey="value"
-                                  nameKey="name"
-                                  innerRadius={58}
-                                  outerRadius={80}
-                                  paddingAngle={3}
-                                >
-                                  {colors.map((c) => (
-                                    <Cell key={c} fill={c} />
-                                  ))}
-                                </Pie>
-                                <Tooltip
-                                  contentStyle={{
-                                    background: "var(--surface)",
-                                    borderColor: "var(--border)",
-                                    color: "var(--ink)",
-                                  }}
-                                  itemStyle={{ color: "var(--ink)" }}
-                                  formatter={(v: any, name: any) => [
-                                    v,
-                                    t(name),
-                                  ]}
-                                />
-                              </PieChart>
-                            </ResponsiveContainer>
-                            <div className="donut-center">
-                              <strong>{stats.data.total}</strong>
-                              <small>{t("totalTasks")}</small>
-                            </div>
-                          </div>
-                          <div className="legend">
-                            {stats.data.statuses.map((s: any, i: number) => (
-                              <div key={s.name}>
-                                <i style={{ background: colors[i] }} />
-                                <span>{t(s.name)}</span>
-                                <strong>{s.value}</strong>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <Empty />
-                      )}
-                    </section>
-                  </div>
+                    }
+                  >
+                    {stats.data && <DashboardCharts data={stats.data} />}
+                  </Suspense>
                   {view === "kpis" && (
                     <section className="panel">
                       <div className="panel-heading">
@@ -1943,9 +1685,9 @@ function Workspace() {
                         "REJECTED",
                       ].map((column) => (
                         <TaskColumn
-                          key={column + search + sort}
+                          key={column + debouncedSearch + sort}
                           status={column}
-                          search={search}
+                          search={debouncedSearch}
                           sort={sort}
                           onSelect={setSelected}
                         />
@@ -2231,6 +1973,7 @@ function Workspace() {
                     {user.name} · {user.email}
                   </p>
                   <Badge value={user.role} />
+                  <SessionSettings />
                   <fieldset className="settings-choice">
                     <legend>{t("navigationLayout")}</legend>
                     <div>

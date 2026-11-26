@@ -5,7 +5,13 @@ import { createDatabase } from "./database.js";
 export const env = z
   .object({
     DATABASE_URL: z.string().min(1),
-    JWT_SECRET: z.string().min(32),
+    JWT_SECRET: z
+      .string()
+      .min(32)
+      .refine(
+        (value) => !value.startsWith("replace-with-"),
+        "Replace the example JWT secret with a random secret",
+      ),
     REDIS_URL: z.string().default("redis://localhost:6379"),
     CORS_ORIGINS: z.string().default("http://localhost:5173"),
     PORT: z.coerce.number().default(4000),

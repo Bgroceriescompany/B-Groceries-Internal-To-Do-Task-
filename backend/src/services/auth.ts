@@ -5,6 +5,12 @@ import type { User } from "@prisma/client";
 import { db, env } from "../config/index.js";
 import { ensure } from "../utils/errors.js";
 import { sendTelegramAlert } from "./telegram.js";
+import {
+  requireLiveSession,
+  sessionInfo,
+  sessionLifetimeMs,
+  revokeSessionFamily,
+} from "./sessions.js";
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 import { access } from "../modules/roles/access.js";
@@ -16,15 +22,21 @@ export const publicUser = async (u: User) => ({
   name: u.name,
   role: u.role,
   departmentId: u.departmentId,
+  idleTimeoutMinutes: u.idleTimeoutMinutes,
 });
-export const accessToken = (u: User) =>
-  jwt.sign({ role: u.role, version: u.credentialVersion }, env.JWT_SECRET, {
-    subject: u.id,
-    expiresIn: "15m",
-    issuer: "bgroceries",
-    audience: "bgroceries-web",
-    algorithm: "HS256",
-  });
+export const accessToken = (u: User, familyId: string) =>
+  jwt.sign(
+    { version: u.credentialVersion, sid: familyId, tokenUse: "access" },
+    env.JWT_SECRET,
+    {
+      subject: u.id,
+      expiresIn: "5m",
+      jwtid: randomUUID(),
+      issuer: "bgroceries",
+      audience: "bgroceries-web",
+      algorithm: "HS256",
+    },
+  );
 export async function login(email: string, password: string) {
   const u = await db.user.findUnique({ where: { email: email.toLowerCase() } });
   ensure(
@@ -33,39 +45,31 @@ export async function login(email: string, password: string) {
     "Invalid email or password",
   );
   const refresh = randomBytes(48).toString("hex");
-  const time = new Date();
-  await db.session.create({
-    data: {
-      tokenHash: hashToken(refresh),
-      familyId: randomUUID(),
-      userId: u.id,
-      expiresAt: new Date(time.getTime() + 7 * 86400000),
-    },
+  const familyId = randomUUID();
+  const session = await db.$transaction(async (tx) => {
+    await tx.sessionFamily.create({ data: { id: familyId, userId: u.id } });
+    return tx.session.create({
+      data: {
+        tokenHash: hashToken(refresh),
+        familyId,
+        userId: u.id,
+        credentialVersion: u.credentialVersion,
+        expiresAt: new Date(Date.now() + sessionLifetimeMs),
+      },
+    });
   });
-  const user = await publicUser(u);
   await sendTelegramAlert({
     name: u.name,
     status: "Logged in",
-    time,
+    time: new Date(),
     kind: "New",
   });
-  return { user, accessToken: accessToken(u), refresh };
-}
-export async function logout(token: string) {
-  const time = new Date();
-  const [session] = await db.session.updateManyAndReturn({
-    where: { tokenHash: hashToken(token), revokedAt: null },
-    data: { revokedAt: time },
-    select: { expiresAt: true, user: { select: { name: true } } },
-  });
-  if (session && session.expiresAt > time) {
-    await sendTelegramAlert({
-      name: session.user.name,
-      status: "Logged out",
-      time,
-      kind: "New",
-    });
-  }
+  return {
+    user: await publicUser(u),
+    accessToken: accessToken(u, session.familyId),
+    refresh,
+    session: sessionInfo(session, u),
+  };
 }
 export async function rotate(token: string) {
   const old = await db.session.findUnique({
@@ -74,40 +78,48 @@ export async function rotate(token: string) {
   });
   ensure(old, 401, "Invalid session");
   if (old.revokedAt) {
-    await db.session.updateMany({
-      where: { familyId: old.familyId },
-      data: { revokedAt: new Date() },
-    });
+    await revokeSessionFamily(old.familyId);
     ensure(false, 401, "Session reuse detected");
   }
-  ensure(old.expiresAt > new Date() && old.user.active, 401, "Session expired");
+  await requireLiveSession(old.familyId, old.userId, old.credentialVersion);
   const refresh = randomBytes(48).toString("hex");
   const ok = await db.$transaction(async (tx) => {
     const claimed = await tx.session.updateMany({
-      where: { id: old.id, revokedAt: null },
+      where: {
+        id: old.id,
+        revokedAt: null,
+        family: { revokedAt: null },
+        expiresAt: { gt: new Date() },
+        lastActivityAt: {
+          gt: new Date(Date.now() - old.user.idleTimeoutMinutes * 60000),
+        },
+        user: { active: true, credentialVersion: old.user.credentialVersion },
+      },
       data: { revokedAt: new Date() },
     });
     if (claimed.count !== 1) return false;
-    await tx.session.create({
+    const latest = await tx.session.findUniqueOrThrow({
+      where: { id: old.id },
+    });
+    return tx.session.create({
       data: {
         tokenHash: hashToken(refresh),
         familyId: old.familyId,
         userId: old.userId,
+        credentialVersion: old.credentialVersion,
         expiresAt: old.expiresAt,
+        lastActivityAt: latest.lastActivityAt,
       },
     });
-    return true;
   });
   if (!ok) {
-    await db.session.updateMany({
-      where: { familyId: old.familyId },
-      data: { revokedAt: new Date() },
-    });
+    await revokeSessionFamily(old.familyId);
     ensure(false, 401, "Session reuse detected");
   }
   return {
     user: await publicUser(old.user),
-    accessToken: accessToken(old.user),
+    accessToken: accessToken(old.user, old.familyId),
     refresh,
+    session: sessionInfo(ok, old.user),
   };
 }

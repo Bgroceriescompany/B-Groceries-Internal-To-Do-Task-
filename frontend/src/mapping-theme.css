@@ -248,7 +248,7 @@ main {
   min-height: 100%;
   background:
     linear-gradient(160deg, #101824c9, #10182450 45%, #101824f2),
-    url("/brand/inside.png") center / cover;
+    url("/brand/inside.webp") center / cover;
   color: #f2f6fc;
 }
 .login-story > div:nth-child(2) {

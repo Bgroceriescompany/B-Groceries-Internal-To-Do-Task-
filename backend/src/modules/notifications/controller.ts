@@ -7,12 +7,19 @@ const id = (value: unknown) => z.string().uuid().parse(value);
 export const notifications: RequestHandler = async (req, res) => {
   const q = pageInput.parse(req.query);
   const where = { userId: req.user.id };
-  const notifications = await db.notification.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    skip: (q.page - 1) * q.limit,
-    take: q.limit,
-  });
+  const includeCounts = req.query.includeCounts === "1";
+  const [notifications, total, unread] = await Promise.all([
+    db.notification.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (q.page - 1) * q.limit,
+      take: q.limit,
+    }),
+    includeCounts ? db.notification.count({ where }) : Promise.resolve(0),
+    includeCounts
+      ? db.notification.count({ where: { ...where, read: false } })
+      : Promise.resolve(0),
+  ]);
   const taskIds = notifications.flatMap((n) => (n.taskId ? [n.taskId] : []));
   const canOpen = res.locals.modules.some((module: string) =>
     ["tasks", "approvals"].includes(module),
@@ -29,14 +36,10 @@ export const notifications: RequestHandler = async (req, res) => {
     ...n,
     taskId: n.taskId && visibleIds.has(n.taskId) ? n.taskId : null,
   }));
-  if (req.query.includeCounts !== "1") {
+  if (!includeCounts) {
     res.json(items);
     return;
   }
-  const [total, unread] = await Promise.all([
-    db.notification.count({ where }),
-    db.notification.count({ where: { ...where, read: false } }),
-  ]);
   res.json({ items, total, unread });
 };
 export const readNotification: RequestHandler = async (req, res) => {

@@ -40,4 +40,28 @@ describe("KPI calculations", () => {
       weightedScore: 40,
     });
   });
+  it("keeps overdue and approval rules for compact dashboard records", () => {
+    const dueAt = new Date("2000-01-01");
+    expect(
+      calculateKpis([
+        { status: "COMPLETED", weight: 2, dueAt, completedAt: null },
+        { status: "IN_REVIEW", weight: 1, dueAt, completedAt: null },
+        { status: "REJECTED", weight: 1, dueAt, completedAt: null },
+        {
+          status: "TODO",
+          weight: 1,
+          dueAt: new Date("2100-01-01"),
+          completedAt: null,
+        },
+      ]),
+    ).toEqual({
+      total: 4,
+      completed: 1,
+      inReview: 1,
+      overdue: 2,
+      completionRate: 25,
+      onTimeRate: 0,
+      weightedScore: 40,
+    });
+  });
 });

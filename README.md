@@ -1,10 +1,22 @@
-<<<<<<< HEAD
-
 # B’GROCERIES Performance & Accountability
 
 A React.js + TypeScript frontend connected to an Express.js REST API, PostgreSQL, Prisma and Redis. All dashboard figures come from stored task records. The only bootstrap data is the Operations department and an administrator; business records start empty.
 
 Go to [How to use the system](#how-to-use-the-system) for account setup, the task and approval workflow, KPI tracking, and reports.
+
+## Run the backend locally
+
+See the [backend README](backend/README.md) for configuration, API endpoints, Redis workers, and troubleshooting. Run these commands from the repository root. Use Node.js 24 or 26 and install PostgreSQL 18 for the Windows local setup:
+
+```powershell
+npm ci
+npm run setup:local
+npm run dev:backend
+```
+
+`setup:local` starts the isolated development PostgreSQL cluster, generates the Prisma client, applies migrations, and seeds the administrator. It preserves existing environment files and passwords. Read `SEED_EMAIL` and `SEED_PASSWORD` in `backend/.env` to sign in. API: http://localhost:4000; health: http://localhost:4000/health; API docs: http://localhost:4000/api/docs.
+
+In a second terminal, run `npm run dev:frontend` and open http://localhost:5173. The frontend already proxies requests to the backend. If you already have PostgreSQL running on another machine or use macOS/Linux, run `npm run setup:backend` to create `backend/.env`, edit its `DATABASE_URL`, then rerun that command. Setup applies migrations to the configured database; use a development database.
 
 ## Run with Docker
 
@@ -87,9 +99,17 @@ This setup starts with a new application schema in Neon. Existing Supabase data 
 
 ## Frontend and backend
 
+### Loading performance
+
+The sign-in page loads independently of the workspace, form libraries, and charts. Workspace code is prefetched when the sign-in form receives focus; chart code loads only when the dashboard renders. The login background uses an optimized WebP, while the original PNG is retained. Overview and Performance reuse the same cached statistics, search requests are debounced and cancellable, and updates refresh related data rather than every query.
+
+The API reads only the fields needed for dashboard KPIs, runs independent dashboard/notification queries concurrently, and loads Excel/PDF libraries only when exporting. Docker's Nginx enables gzip and long-lived caching for hashed assets; HTML is revalidated and authenticated API responses remain uncached. JWT and inactivity checks still run on authenticated requests.
+
+On 26 November 2026, three uncached production-build browser runs at 400 kB/s, 80 ms latency, and 4x CPU slowdown showed median sign-in readiness improving from **3.74 s to 2.14 s**. Initial JavaScript decreased from **1.09 MB to 0.42 MB** (uncompressed resource sizes); the login background decreased from **2.65 MB to 0.28 MB**. These are controlled local measurements, not a guarantee of hosted network or database response times. Rebuild and redeploy to apply these changes to a hosted installation.
+
 - React.js, TypeScript, Vite, Tailwind CSS, a shadcn-style Radix/CVA Button, Lucide icons, TanStack Query, Zustand, React Hook Form + Zod, Recharts, i18next and Axios.
 - Node.js 26 Active LTS, Express 5, TypeScript, Prisma 7 with the PostgreSQL driver adapter, PostgreSQL 18, BullMQ and Redis 8.
-- Argon2id password hashes, 15-minute JWT access tokens, seven-day refresh sessions, hashed refresh tokens, atomic rotation and family revocation on reuse. Access tokens stay in browser memory; refresh tokens use an HttpOnly, SameSite=Strict cookie and Secure in production.
+- Argon2id password hashes, 5-minute session-bound JWT access tokens, an 8-hour absolute session limit, hashed refresh tokens, atomic rotation and family revocation on reuse. Each authenticated request checks the live session and credential version; logout revokes access immediately. Access tokens stay in browser memory; refresh tokens use an HttpOnly, SameSite=Strict cookie and Secure in production.
 - Role checks and database query scopes are enforced by the API. Sensitive actions use transactions with audit entries. Files are size-limited PDF/PNG/JPEG uploads, checked against magic bytes, stored under generated names and downloaded through authenticated, scoped endpoints.
 - Helmet, explicit CORS allowlist, request validation, bounded pagination and rate limiting, centralized errors, Pino logs with credential redaction, Swagger/OpenAPI and authenticated Socket.IO rooms.
 - PDF exports embed Noto Sans Khmer; Excel and CSV also preserve Khmer text. Reports are limited to 10,000 permitted records per download. CSV values that could trigger spreadsheet formulas are escaped.
@@ -169,6 +189,14 @@ Rates round to whole percentages. A calculation with a zero denominator returns 
 
 Open **Settings** to select **Header** or **Sidebar** navigation, choose **Light** or **Dark**, or change your password. Use **EN / ខ្មែរ** in the navigation controls to switch between English and Khmer. Layout, appearance, and language preferences are stored in the current browser.
 
+### 7. Set automatic logout
+
+Open **Settings → Automatic logout** and select **1 minute**, **3 minutes**, or **5 minutes**. The default is **3 minutes**. This preference is saved to your account and applies to your sessions. Mouse, keyboard, touch, and scroll activity keep the current session active. Background polling, token refresh, and socket traffic do not reset inactivity. Refreshing or reopening the page cannot revive an expired session.
+
+At timeout the app clears the signed-in view and cached data, then returns to sign-in. The server rejects expired sessions even if a browser is suspended or offline. Tabs sharing the same browser session synchronize activity and logout. The server also requires a new sign-in after 8 hours even when you remain active.
+
+The security upgrade includes database migrations and intentionally invalidates existing sessions. After updating, apply migrations and restart the backend; users must sign in again. JWTs issued before this upgrade are rejected because they have no session binding.
+
 ## Scheduled work and email
 
 The BullMQ worker schedules maintenance every minute. It marks due-soon (within 24 hours) and overdue notifications with transactional claims, creates recurring tasks under a unique parent constraint, and sends pending notifications through SMTP if configured. Failed jobs retry with exponential backoff. Real-time API assignment/review notifications use private Socket.IO rooms; scheduled notifications are also picked up by the UI's 30-second polling.
@@ -191,11 +219,10 @@ Use Node.js 26 for parity with Docker. The machine's preinstalled Node 24 can co
 
 ```powershell
 npm ci
-Copy-Item backend/.env.example backend/.env
-# Configure DATABASE_URL, JWT_SECRET and the other backend settings.
-npm run generate -w backend
-npm run migrate -w backend
-npm run seed -w backend
+# On first use, this creates backend/.env and exits with configuration instructions.
+npm run setup:backend
+# Configure DATABASE_URL in backend/.env, then rerun:
+npm run setup:backend
 npm run dev
 # In another terminal:
 npm run dev:frontend
@@ -269,7 +296,7 @@ Automated tests exercise actual PostgreSQL records. Builds target TypeScript and
 
 For the running Docker stack, `npm run test:docker` creates a separate `bgroceries_test` database, applies migrations, and runs the same full suite inside the Node 26 API container.
 
-## Verified in this workspace
+## Previous verification (21 November 2026)
 
 - TypeScript backend and Vite frontend builds passed locally and in Docker.
 - The Docker suite passed all 25 tests on Node 26, including PostgreSQL integration tests and Socket.IO delivery.
@@ -277,8 +304,3 @@ For the running Docker stack, `npm run test:docker` creates a separate `bgroceri
 - API and database health checks passed. BullMQ completed maintenance jobs with no failed jobs at verification.
 - A fresh database dump was restored into the separate `bgroceries_recovery_check_20261121` database and the bootstrap administrator record verified. The running application database was not replaced.
 - Browser checks verified sign-in, authenticated task forms and Khmer/English switching.
-  \=======
-
-# B-Groceries-Internal-To-Do-Task-
-
-> > > > > > > 759f72a5c612cfa257f70d79e7a93d802224dcfc

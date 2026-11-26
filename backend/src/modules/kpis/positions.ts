@@ -1,8 +1,10 @@
 import { db } from "../../config/index.js";
 import type { Request } from "express";
-import type { Task } from "@prisma/client";
-import { calculateKpis } from "../../services/kpis.js";
-type AssignedTask = Task & { assignee: { position: string | null } };
+import { calculateKpis, type KpiTask } from "../../services/kpis.js";
+type AssignedTask = KpiTask & {
+  assigneeId: string;
+  assignee: { position: string | null };
+};
 export function positionKpis(
   tasks: AssignedTask[],
   people: { id: string; position: string | null }[],

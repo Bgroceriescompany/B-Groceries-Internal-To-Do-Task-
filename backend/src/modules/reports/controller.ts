@@ -2,8 +2,6 @@ import { reportData } from "./data.js";
 import { ensure } from "../../utils/errors.js";
 import { existsSync, readFileSync } from "node:fs";
 import type { Request, RequestHandler } from "express";
-import ExcelJS from "exceljs";
-import PDFDocument from "pdfkit";
 import { z } from "zod";
 import { pageInput } from "../../validators/index.js";
 
@@ -74,6 +72,7 @@ export const exportReport: RequestHandler = async (req, res) => {
       "﻿" + [headers, ...values].map((r) => r.map(cell).join(",")).join("\r\n"),
     );
   } else if (format === "xlsx") {
+    const { default: ExcelJS } = await import("exceljs");
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet(source, {
       views: [{ state: "frozen", ySplit: 1 }],
@@ -98,6 +97,7 @@ export const exportReport: RequestHandler = async (req, res) => {
     await workbook.xlsx.write(res);
     res.end();
   } else {
+    const { default: PDFDocument } = await import("pdfkit");
     res.type("application/pdf");
     const pdf = new PDFDocument({ margin: 40 });
     pdf.pipe(res);
@@ -107,6 +107,7 @@ export const exportReport: RequestHandler = async (req, res) => {
     );
     pdf.font(
       req.app.locals.reportFont ??
+        req.app.locals.loadReportFont?.() ??
         (existsSync(builtFont)
           ? readFileSync(builtFont)
           : readFileSync(

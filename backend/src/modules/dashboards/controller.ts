@@ -4,13 +4,21 @@ import { taskScope } from "../../repositories/tasks.js";
 import { calculateKpis } from "../../services/kpis.js";
 import { positionKpis, visiblePositionRoster } from "../kpis/positions.js";
 export const dashboard: RequestHandler = async (req, res) => {
-  const records = await db.task.findMany({
-    where: taskScope(req.user),
-    include: {
-      department: true,
-      assignee: { select: { name: true, position: true } },
-    },
-  });
+  const [records, people] = await Promise.all([
+    db.task.findMany({
+      where: taskScope(req.user),
+      select: {
+        status: true,
+        weight: true,
+        dueAt: true,
+        completedAt: true,
+        assigneeId: true,
+        department: { select: { name: true } },
+        assignee: { select: { name: true, position: true } },
+      },
+    }),
+    visiblePositionRoster(req.user),
+  ]);
   const groups = new Map<string, typeof records>();
   for (const t of records) {
     const list = groups.get(t.department.name) ?? [];
@@ -24,13 +32,11 @@ export const dashboard: RequestHandler = async (req, res) => {
     members.set(task.assigneeId, group);
   }
   const personal = records.filter((t) => t.assigneeId === req.user.id);
-  const profile = await db.user.findUniqueOrThrow({
-    where: { id: req.user.id },
-    select: { position: true },
-  });
-  const people = await visiblePositionRoster(req.user);
   res.json({
-    personal: { position: profile.position, ...calculateKpis(personal) },
+    personal: {
+      position: req.authSession.user.position,
+      ...calculateKpis(personal),
+    },
     positions: positionKpis(records, people),
     members: [...members].map(([id, tasks]) => ({
       id,

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import request from "supertest";
 import { randomUUID } from "node:crypto";
 import argon2 from "argon2";
+import jwt from "jsonwebtoken";
 const enabled = process.env.INTEGRATION_TEST === "1";
 describe.skipIf(!enabled)("PostgreSQL API integration", () => {
   let app: any, db: any;
@@ -589,6 +590,10 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       .post("/api/auth/refresh")
       .set("Cookie", cookie);
     expect(first.status).toBe(200);
+    await request(app)
+      .get("/api/tasks")
+      .auth(signed.body.accessToken, { type: "bearer" })
+      .expect(200);
     expect(
       (await request(app).post("/api/auth/refresh").set("Cookie", cookie))
         .status,
@@ -600,6 +605,234 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
           .set("Cookie", first.headers["set-cookie"][0].split(";")[0])
       ).status,
     ).toBe(401);
+    await request(app)
+      .get("/api/tasks")
+      .auth(first.body.accessToken, { type: "bearer" })
+      .expect(401);
+  });
+  it("enforces each inactivity option on the server without allowing refresh or activity to revive it", async () => {
+    try {
+      for (const minutes of [1, 3, 5]) {
+        const signed = await request(app)
+          .post("/api/auth/login")
+          .send({ email: employee.email, password })
+          .expect(200);
+        const token = signed.body.accessToken;
+        const cookie = signed.headers["set-cookie"][0].split(";")[0];
+        const setting = await request(app)
+          .patch("/api/auth/session")
+          .auth(token, { type: "bearer" })
+          .send({ idleTimeoutMinutes: minutes })
+          .expect(200);
+        expect(setting.body.session.idleTimeoutMinutes).toBe(minutes);
+        expect(
+          (await db.user.findUnique({ where: { id: employee.id } }))
+            .idleTimeoutMinutes,
+        ).toBe(minutes);
+        const familyId = signed.body.session.id;
+        await db.session.updateMany({
+          where: { familyId },
+          data: {
+            lastActivityAt: new Date(Date.now() - minutes * 60000 + 15000),
+          },
+        });
+        await request(app)
+          .get("/api/tasks")
+          .auth(token, { type: "bearer" })
+          .expect(200);
+        await db.session.updateMany({
+          where: { familyId },
+          data: {
+            lastActivityAt: new Date(Date.now() - minutes * 60000 - 1000),
+          },
+        });
+        await request(app)
+          .post("/api/auth/activity")
+          .auth(token, { type: "bearer" })
+          .send({})
+          .expect(401);
+        await request(app)
+          .get("/api/tasks")
+          .auth(token, { type: "bearer" })
+          .expect(401);
+        const refresh = await request(app)
+          .post("/api/auth/refresh")
+          .set("Cookie", cookie)
+          .expect(401);
+        expect(refresh.headers["set-cookie"][0]).toContain(
+          "Expires=Thu, 01 Jan 1970",
+        );
+      }
+    } finally {
+      await db.user.update({
+        where: { id: employee.id },
+        data: { idleTimeoutMinutes: 3 },
+      });
+    }
+  });
+  it("rejects invalid timeout settings, retains the saved preference, and ignores polling and refresh as activity", async () => {
+    const signed = await request(app)
+      .post("/api/auth/login")
+      .send({ email: employee.email, password })
+      .expect(200);
+    const token = signed.body.accessToken;
+    const familyId = signed.body.session.id;
+    expect(signed.body.session.idleTimeoutMinutes).toBe(3);
+    for (const value of [0, 2, 4, 6, "1", null]) {
+      await request(app)
+        .patch("/api/auth/session")
+        .auth(token, { type: "bearer" })
+        .send({ idleTimeoutMinutes: value })
+        .expect(400);
+    }
+    const old = new Date(Date.now() - 30000);
+    await db.session.updateMany({
+      where: { familyId },
+      data: { lastActivityAt: old },
+    });
+    await request(app)
+      .get("/api/notifications")
+      .auth(token, { type: "bearer" })
+      .expect(200);
+    await request(app)
+      .get("/api/auth/me")
+      .auth(token, { type: "bearer" })
+      .expect(200);
+    const rotated = await request(app)
+      .post("/api/auth/refresh")
+      .set("Cookie", signed.headers["set-cookie"][0].split(";")[0])
+      .expect(200);
+    const current = await db.session.findFirst({
+      where: { familyId, revokedAt: null },
+    });
+    expect(current.lastActivityAt.getTime()).toBe(old.getTime());
+    expect(rotated.body.session.absoluteExpiresAt).toBe(
+      signed.body.session.absoluteExpiresAt,
+    );
+    await request(app)
+      .post("/api/auth/activity")
+      .auth(rotated.body.accessToken, { type: "bearer" })
+      .send({ activityAgeMs: -1 })
+      .expect(400);
+    await request(app)
+      .post("/api/auth/activity")
+      .auth(rotated.body.accessToken, { type: "bearer" })
+      .send({})
+      .expect(200);
+    expect(
+      (
+        await db.session.findFirst({ where: { familyId, revokedAt: null } })
+      ).lastActivityAt.getTime(),
+    ).toBeGreaterThan(old.getTime());
+    await db.session.updateMany({
+      where: { familyId, revokedAt: null },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    await request(app)
+      .post("/api/auth/activity")
+      .auth(rotated.body.accessToken, { type: "bearer" })
+      .send({})
+      .expect(401);
+  });
+  it("revokes access tokens immediately on logout without ending independent sessions", async () => {
+    const signed = await request(app)
+      .post("/api/auth/login")
+      .send({ email: employee.email, password })
+      .expect(200);
+    const rotated = await request(app)
+      .post("/api/auth/refresh")
+      .set("Cookie", signed.headers["set-cookie"][0].split(";")[0])
+      .expect(200);
+    await request(app)
+      .post("/api/auth/logout")
+      .auth(signed.body.accessToken, { type: "bearer" })
+      .expect(200);
+    for (const token of [signed.body.accessToken, rotated.body.accessToken])
+      await request(app)
+        .get("/api/tasks")
+        .auth(token, { type: "bearer" })
+        .expect(401);
+    await request(app)
+      .post("/api/auth/refresh")
+      .set("Cookie", rotated.headers["set-cookie"][0].split(";")[0])
+      .expect(401);
+    await request(app)
+      .get("/api/tasks")
+      .auth(employeeToken, { type: "bearer" })
+      .expect(200);
+    await request(app).post("/api/auth/refresh").expect(401);
+  });
+  it("requires session-bound JWT claims and rejects the wrong algorithm, purpose, audience, and lifetime", async () => {
+    const payload = jwt.decode(employeeToken) as jwt.JwtPayload;
+    expect(payload.exp! - payload.iat!).toBe(300);
+    expect(payload.sid).toBeTruthy();
+    expect(payload.jti).toBeTruthy();
+    const secret = process.env.JWT_SECRET!;
+    const missingSid = { ...payload };
+    delete missingSid.sid;
+    const missingExp = { ...payload };
+    delete missingExp.exp;
+    const missingVersion = { ...payload };
+    delete missingVersion.version;
+    for (const claims of [
+      missingSid,
+      missingExp,
+      missingVersion,
+      { ...payload, tokenUse: "refresh" },
+      { ...payload, aud: "another-app" },
+      { ...payload, exp: payload.iat! + 900 },
+      { ...payload, sid: randomUUID() },
+    ]) {
+      await request(app)
+        .get("/api/tasks")
+        .auth(jwt.sign(claims, secret, { algorithm: "HS256" }), {
+          type: "bearer",
+        })
+        .expect(401);
+    }
+    await request(app)
+      .get("/api/tasks")
+      .auth(jwt.sign(payload, secret, { algorithm: "HS384" }), {
+        type: "bearer",
+      })
+      .expect(401);
+  });
+  it("cannot revive a session when logout races with refresh rotation", async () => {
+    const signed = await request(app)
+      .post("/api/auth/login")
+      .send({ email: employee.email, password })
+      .expect(200);
+    const [refresh, logout] = await Promise.all([
+      request(app)
+        .post("/api/auth/refresh")
+        .set("Cookie", signed.headers["set-cookie"][0].split(";")[0]),
+      request(app)
+        .post("/api/auth/logout")
+        .auth(signed.body.accessToken, { type: "bearer" }),
+    ]);
+    expect(logout.status).toBe(200);
+    expect([200, 401]).toContain(refresh.status);
+    await request(app)
+      .get("/api/auth/me")
+      .auth(signed.body.accessToken, { type: "bearer" })
+      .expect(401);
+    if (refresh.status === 200) {
+      await request(app)
+        .get("/api/auth/me")
+        .auth(refresh.body.accessToken, { type: "bearer" })
+        .expect(401);
+      await request(app)
+        .post("/api/auth/refresh")
+        .set("Cookie", refresh.headers["set-cookie"][0].split(";")[0])
+        .expect(401);
+    }
+    expect(
+      (
+        await db.sessionFamily.findUnique({
+          where: { id: signed.body.session.id },
+        })
+      ).revokedAt,
+    ).not.toBeNull();
   });
   it("blocks deactivated users immediately", async () => {
     await request(app)
@@ -666,6 +899,8 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     ).toBe(1);
   });
   it("authenticates sockets and delivers private real-time assignments", async () => {
+    const { login } = await import("../src/services/auth.js");
+    const { accessToken: socketToken } = await login(employee.email, password);
     const { createServer } = await import("node:http");
     const { io: connect } = await import("socket.io-client");
     const sockets = await import("../src/sockets/index.js");
@@ -681,7 +916,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       reconnection: false,
     });
     const socket = connect(url, {
-      auth: { token: employeeToken },
+      auth: { token: socketToken },
       reconnection: false,
     });
     try {
@@ -708,6 +943,15 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
         });
       expect(r.status).toBe(201);
       expect((await notification).userId).toBe(employee.id);
+      const disconnected = new Promise<void>((resolve) =>
+        socket.once("disconnect", () => resolve()),
+      );
+      await request(app)
+        .post("/api/auth/logout")
+        .auth(socketToken, { type: "bearer" })
+        .expect(200);
+      await disconnected;
+      expect(socket.connected).toBe(false);
     } finally {
       denied.disconnect();
       socket.disconnect();

@@ -11,16 +11,39 @@ export type User = {
   position?: string | null;
   active?: boolean;
   department?: { name: string };
+  idleTimeoutMinutes?: 1 | 3 | 5;
+};
+export type SessionInfo = {
+  id: string;
+  idleTimeoutMinutes: 1 | 3 | 5;
+  idleExpiresAt: string;
+  absoluteExpiresAt: string;
 };
 type Auth = {
   user: User | null;
   token: string | null;
-  set: (user: User | null, token: string | null) => void;
+  session: SessionInfo | null;
+  revision: number;
+  reason: "idle" | "expired" | null;
+  set: (user: User | null, token: string | null, session?: SessionInfo) => void;
+  updateSession: (session: SessionInfo) => void;
 };
 export const useAuth = create<Auth>((set) => ({
   user: null,
   token: null,
-  set: (user, token) => set({ user, token }),
+  session: null,
+  revision: 0,
+  reason: null,
+  set: (user, token, session) =>
+    set((state) => ({
+      user,
+      token,
+      session: session ?? null,
+      revision: state.revision + 1,
+      reason: null,
+    })),
+  updateSession: (session) =>
+    set((state) => (state.session?.id === session.id ? { session } : {})),
 }));
 export const api = axios.create({ baseURL: "/api", withCredentials: true });
 api.interceptors.request.use((c) => {
@@ -30,25 +53,69 @@ api.interceptors.request.use((c) => {
 });
 let pending: Promise<void> | null = null;
 export async function restore() {
-  if (!pending)
-    pending = axios
-      .post("/api/auth/refresh", {}, { withCredentials: true })
+  if (!pending) {
+    const revision = useAuth.getState().revision;
+    const refresh = () =>
+      axios.post("/api/auth/refresh", {}, { withCredentials: true });
+    const getRefresh = async () => {
+      if (navigator.locks)
+        return await navigator.locks.request(
+          "bgroceries-refresh",
+          async () => await refresh(),
+        );
+      return await refresh();
+    };
+    // Refresh cookies are shared between tabs; serialize rotation to avoid false reuse detection.
+    pending = getRefresh()
       .then((r) => {
-        useAuth.getState().set(r.data.user, r.data.accessToken);
+        if (useAuth.getState().revision === revision)
+          useAuth
+            .getState()
+            .set(r.data.user, r.data.accessToken, r.data.session);
       })
       .catch(() => {
-        useAuth.getState().set(null, null);
+        if (useAuth.getState().revision === revision) {
+          useAuth.getState().set(null, null);
+          useAuth.setState({ reason: "expired" });
+        }
       })
       .finally(() => {
         pending = null;
       });
+  }
   await pending;
+}
+
+export async function logout(reason: "idle" | "expired" | null = null) {
+  const { token, session } = useAuth.getState();
+  useAuth.getState().set(null, null);
+  useAuth.setState({ reason });
+  if (session && typeof BroadcastChannel !== "undefined") {
+    const channel = new BroadcastChannel("bgroceries-session");
+    channel.postMessage({ type: "logout", id: session.id, reason });
+    channel.close();
+  }
+  // Bypass refresh/retry logic: a logout must never restore credentials.
+  await axios.post(
+    "/api/auth/logout",
+    {},
+    {
+      withCredentials: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    },
+  );
 }
 api.interceptors.response.use(
   (r) => r,
   async (e) => {
     const c = e.config;
-    if (e.response?.status === 401 && !c._retry && !c.url.includes("/auth/")) {
+    if (
+      e.response?.status === 401 &&
+      c &&
+      !c._retry &&
+      !["/auth/login", "/auth/refresh", "/auth/logout"].includes(c.url) &&
+      useAuth.getState().token
+    ) {
       c._retry = true;
       await restore();
       if (useAuth.getState().token) return api(c);

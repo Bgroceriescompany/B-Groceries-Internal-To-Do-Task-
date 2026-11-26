@@ -30,6 +30,7 @@ model User {
  name String
  mustChangePassword Boolean @default(false)
  credentialVersion Int @default(0)
+ idleTimeoutMinutes Int @default(3)
  position String?
  passwordHash String
  role Role @default(EMPLOYEE)
@@ -40,6 +41,7 @@ model User {
  createdTasks Task[] @relation("Creator")
  approvals Approval[]
  sessions Session[]
+ sessionFamilies SessionFamily[]
  notifications Notification[]
  audits Audit[]
  createdAt DateTime @default(now())
@@ -49,15 +51,27 @@ model RolePolicy {
  role Role @id
  modules String[]
 }
+model SessionFamily {
+ id String @id @db.Uuid
+ userId String @db.Uuid
+ user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+ revokedAt DateTime?
+ sessions Session[]
+ @@index([userId])
+}
 model Session {
  id String @id @default(uuid()) @db.Uuid
  tokenHash String @unique
  familyId String @db.Uuid
+ family SessionFamily @relation(fields:[familyId], references:[id], onDelete:Cascade)
  userId String @db.Uuid
  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
  expiresAt DateTime
+ lastActivityAt DateTime @default(now())
+ credentialVersion Int @default(0)
  revokedAt DateTime?
  @@index([familyId])
+ @@index([userId, revokedAt])
 }
 model Task {
  id String @id @default(uuid()) @db.Uuid

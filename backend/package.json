@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "npm run generate",
     "dev": "tsx watch src/server.ts",
+    "prebuild": "npm run generate",
     "build": "tsc",
     "start": "node dist/src/server.js",
     "worker": "tsx src/jobs/worker.ts",
