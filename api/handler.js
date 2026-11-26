@@ -1,4 +1,6 @@
 module.exports = async (req, res) => {
+  // This is the Vercel-only entry point, even if system env exposure is disabled.
+  process.env.VERCEL = "1";
   const url = new URL(req.url, "http://localhost");
   const expressPath = url.searchParams.get("__express_path");
   url.searchParams.delete("__express_path");

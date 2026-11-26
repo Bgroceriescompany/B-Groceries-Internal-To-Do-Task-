@@ -149,9 +149,128 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       if (prev)
         await db.rolePolicy.update({
           where: { role: "MANAGER" },
-          data: { modules: prev.modules },
+          data: { modules: prev.modules, modifyModules: prev.modifyModules },
         });
       else await db.rolePolicy.deleteMany({ where: { role: "MANAGER" } });
+    }
+  });
+  it("applies hidden, view and modify to a signed-in manager within department scope", async () => {
+    const prev = await db.rolePolicy.findUnique({ where: { role: "MANAGER" } });
+    const update = (modifyModules: string[]) =>
+      request(app)
+        .put("/api/roles/MANAGER")
+        .auth(adminToken, { type: "bearer" })
+        .send({
+          modules: ["departments", "employees", "tasks"],
+          modifyModules,
+        });
+    const rename = (id: string) =>
+      request(app)
+        .patch("/api/departments/" + id)
+        .auth(managerToken, { type: "bearer" })
+        .send({ name: department.name });
+    try {
+      await update([]).expect(200);
+      await update(["approvals"]).expect(400);
+      const me = await request(app)
+        .get("/api/auth/me")
+        .auth(managerToken, { type: "bearer" })
+        .expect(200);
+      expect(me.body.modules).not.toContain("overview");
+      expect(me.body.modifyModules).toEqual([]);
+      const rows = await request(app)
+        .get("/api/departments")
+        .auth(managerToken, { type: "bearer" })
+        .expect(200);
+      expect(rows.body.map((r: any) => r.id)).toEqual([department.id]);
+      expect(rows.body[0].activeMembers).toBe(
+        await db.user.count({
+          where: { departmentId: department.id, active: true },
+        }),
+      );
+      await rename(department.id).expect(403);
+      await request(app)
+        .post("/api/tasks")
+        .auth(managerToken, { type: "bearer" })
+        .send({})
+        .expect(403);
+      await update(["departments", "employees"]).expect(200);
+      await rename(department.id).expect(200);
+      await rename(other.id).expect(403);
+      await request(app)
+        .patch("/api/users/" + employee.id)
+        .auth(managerToken, { type: "bearer" })
+        .send({ role: "ADMIN" })
+        .expect(403);
+      await request(app)
+        .patch("/api/users/" + employee.id)
+        .auth(managerToken, { type: "bearer" })
+        .send({ position: employee.position })
+        .expect(200);
+    } finally {
+      if (prev)
+        await db.rolePolicy.update({
+          where: { role: "MANAGER" },
+          data: { modules: prev.modules, modifyModules: prev.modifyModules },
+        });
+      else await db.rolePolicy.deleteMany({ where: { role: "MANAGER" } });
+    }
+  });
+  it("filters weekly tasks at Cambodia Monday midnight and keeps older records in reports", async () => {
+    const { weekStart } = await import("../src/modules/tasks/controller.js");
+    expect(weekStart(new Date("2026-11-22T16:59:59.999Z")).toISOString()).toBe(
+      "2026-11-15T17:00:00.000Z",
+    );
+    expect(weekStart(new Date("2026-11-22T17:00:00Z")).toISOString()).toBe(
+      "2026-11-22T17:00:00.000Z",
+    );
+    const monday = weekStart(new Date());
+    const search = "Weekly records " + suffix;
+    const base = {
+      assigneeId: employee.id,
+      creatorId: manager.id,
+      departmentId: department.id,
+      dueAt: new Date(Date.now() - 3600000),
+    };
+    await db.task.createMany({
+      data: [
+        { ...base, title: search + " old", createdAt: new Date(+monday - 1) },
+        {
+          ...base,
+          title: search + " new",
+          createdAt: monday,
+          status: "COMPLETED",
+        },
+      ],
+    });
+    try {
+      const list = (params: object) =>
+        request(app)
+          .get("/api/tasks")
+          .query({ search, ...params })
+          .auth(managerToken, { type: "bearer" })
+          .expect(200);
+      expect(
+        (await list({ period: "week" })).body.items.map((r: any) => r.title),
+      ).toEqual([search + " new"]);
+      expect((await list({ period: "week", status: "TODO" })).body.total).toBe(
+        0,
+      );
+      expect((await list({ period: "all" })).body.total).toBe(2);
+      expect(
+        (await list({ period: "all", overdue: "1" })).body.items.map(
+          (r: any) => r.title,
+        ),
+      ).toEqual([search + " old"]);
+      const report = await request(app)
+        .get("/api/reports/csv?module=tasks")
+        .auth(managerToken, { type: "bearer" })
+        .expect(200);
+      expect(report.text).toContain(search + " old");
+    } finally {
+      await db.task.deleteMany({
+        where: { creatorId: manager.id, title: { startsWith: search } },
+      });
     }
   });
   it("exports every business module", async () => {
@@ -1006,6 +1125,18 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
           .send({ status })
           .expect(200);
       }
+      await request(app)
+        .patch(endpoint)
+        .auth(managerToken, { type: "bearer" })
+        .send({ status: "REJECTED", comment: "Please update the totals" })
+        .expect(200);
+      for (const status of ["IN_PROGRESS", "IN_REVIEW"]) {
+        await request(app)
+          .patch(endpoint)
+          .auth(employeeToken, { type: "bearer" })
+          .send({ status })
+          .expect(200);
+      }
       const completed = await request(app)
         .patch(endpoint)
         .auth(managerToken, { type: "bearer" })
@@ -1038,6 +1169,9 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
         expect.stringContaining(
           `🆕 Alert: New\nTask: ${title}\nAssigned by: ${manager.name}`,
         ),
+        expect.stringContaining("🚧 Task Status: In progress"),
+        expect.stringContaining("🔍 Task Status: In review"),
+        expect.stringContaining("📝 Task Status: Changes requested"),
         expect.stringContaining("🚧 Task Status: In progress"),
         expect.stringContaining("🔍 Task Status: In review"),
         expect.stringContaining("✅ Task Status: Completed"),

@@ -9,11 +9,13 @@ type TelegramAlert = {
     | "In progress"
     | "In review"
     | "Completed"
+    | "Changes requested"
     | "Due soon"
     | "Overdue";
   time: Date;
   kind: "New" | "Repeat";
   task?: { title: string; assignedBy: string; dueAt?: Date };
+  comment?: string;
 };
 
 const dateTime = new Intl.DateTimeFormat("en-GB", {
@@ -30,6 +32,7 @@ const statusEmoji: Record<TelegramAlert["status"], string> = {
   "In progress": "🚧",
   "In review": "🔍",
   Completed: "✅",
+  "Changes requested": "📝",
   "Due soon": "⏰",
   Overdue: "⚠️",
 };
@@ -57,6 +60,8 @@ export async function sendTelegramAlert(alert: TelegramAlert) {
     }
   }
 
+  if (alert.comment?.trim())
+    lines.push(`Review comment: ${oneLine(alert.comment)}`);
   try {
     const response = await fetch(
       `https://api.telegram.org/bot${token}/sendMessage`,

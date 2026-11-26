@@ -98,6 +98,16 @@ export default function Login() {
               {t("signIn")}
             </Button>
           </form>
+          <p className="login-recovery">
+            {t("forgotPassword")}{" "}
+            <a
+              href="https://t.me/BGroceriesIT"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t("contactItTelegram")}
+            </a>
+          </p>
         </div>
         <small>
           <ShieldCheck size={16} />

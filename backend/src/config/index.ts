@@ -2,6 +2,7 @@ import "dotenv/config";
 import { z } from "zod";
 import pino from "pino";
 import { createDatabase } from "./database.js";
+import { createOriginPolicy } from "./origins.js";
 export const env = z
   .object({
     DATABASE_URL: z.string().min(1),
@@ -31,9 +32,12 @@ export const logger = pino({
   ],
 });
 export const onVercel = process.env.VERCEL === "1";
-export const origins = env.CORS_ORIGINS.split(",").map((x) => x.trim());
-if (onVercel) {
-  if (process.env.VERCEL_URL) origins.push(`https://${process.env.VERCEL_URL}`);
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL)
-    origins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
-}
+export const { origins, isAllowedOrigin } = createOriginPolicy({
+  corsOrigins: env.CORS_ORIGINS,
+  onVercel,
+  vercelHosts: [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
+  ],
+});

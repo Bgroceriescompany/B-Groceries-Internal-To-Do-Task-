@@ -4,7 +4,7 @@ import { z } from "zod";
 import { auth, roles } from "../middleware/auth.js";
 import { loginInput } from "../validators/index.js";
 import { login, hashToken, rotate } from "../services/auth.js";
-import { db, env, origins } from "../config/index.js";
+import { db, env, isAllowedOrigin } from "../config/index.js";
 import { ensure } from "../utils/errors.js";
 import * as c from "../controllers/api.js";
 import { exportReport, previewReport } from "../modules/reports/controller.js";
@@ -13,7 +13,12 @@ import {
   saveUpload,
   downloadUpload,
 } from "../modules/tasks/uploads.js";
-import { access, available, modules } from "../modules/roles/access.js";
+import {
+  permissions,
+  available,
+  editable,
+  modules,
+} from "../modules/roles/access.js";
 import { io } from "../sockets/index.js";
 import {
   sessionInfo,
@@ -35,7 +40,7 @@ const cookieOptions = {
 router.use((req, res, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
     ensure(
-      !req.headers.origin || origins.includes(req.headers.origin),
+      isAllowedOrigin(req.headers.origin, req.headers.host),
       403,
       "Origin is not allowed",
     );
@@ -188,7 +193,7 @@ router.patch("/auth/session", async (req, res) => {
   });
 });
 router.get("/auth/me", async (req, res) => {
-  res.json(req.user);
+  res.json(await publicUser(req.authSession.user));
 });
 router.post("/auth/password", async (req, res) => {
   const data = z
@@ -244,8 +249,10 @@ router.post("/auth/password", async (req, res) => {
 router.use(async (req, res, next) => {
   const route = req.path.toLowerCase().replace(/\/+$/, "");
   const key = route.split("/")[1];
-  const granted = await access(req.user.role);
-  res.locals.modules = granted;
+  const grants = await permissions(req.user.role);
+  res.locals.modules = grants.modules;
+  const read = ["GET", "HEAD", "OPTIONS"].includes(req.method);
+  const granted = read ? grants.modules : grants.modifyModules;
   const aliases: Record<string, string> = {
     dashboards: "overview",
     users: "employees",
@@ -303,10 +310,11 @@ router.post("/tasks/:id/attachments", upload, saveUpload);
 router.get("/attachments/:id", downloadUpload);
 router.get("/departments", c.departments);
 router.post("/departments", roles("ADMIN", "DIRECTOR"), c.addDepartment);
+router.patch("/departments/:id", c.renameDepartment);
 router.get("/users", c.users);
 router.get("/employees", c.users);
 router.post("/users", roles("ADMIN"), c.addUser);
-router.patch("/users/:id", roles("ADMIN"), c.updateUser);
+router.patch("/users/:id", c.updateUser);
 router.get("/roles", roles("ADMIN"), async (req, res) =>
   res.json(
     await Promise.all(
@@ -314,7 +322,8 @@ router.get("/roles", roles("ADMIN"), async (req, res) =>
         async (role) => ({
           role,
           available: available(role),
-          modules: await access(role),
+          editable: editable(role),
+          ...(await permissions(role)),
         }),
       ),
     ),
@@ -332,11 +341,26 @@ router.put("/roles/:role", roles("ADMIN"), async (req, res) => {
         v.every((m) => available(role).includes(m)),
     )
     .parse(req.body.modules);
+  const allowedEdits = editable(role);
+  // Older clients submit visible modules only. Preserve existing write grants.
+  const modifyModules =
+    req.body.modifyModules === undefined
+      ? (await permissions(role)).modifyModules.filter((m) =>
+          selected.includes(m),
+        )
+      : z
+          .array(z.enum(modules))
+          .refine(
+            (v) =>
+              new Set(v).size === v.length &&
+              v.every((m) => selected.includes(m) && allowedEdits.includes(m)),
+          )
+          .parse(req.body.modifyModules);
   await db.$transaction([
     db.rolePolicy.upsert({
       where: { role },
-      create: { role, modules: selected },
-      update: { modules: selected },
+      create: { role, modules: selected, modifyModules },
+      update: { modules: selected, modifyModules },
     }),
     db.audit.create({
       data: {
@@ -351,7 +375,7 @@ router.put("/roles/:role", roles("ADMIN"), async (req, res) => {
     select: { id: true },
   });
   for (const user of users) io?.in(user.id).disconnectSockets(true);
-  res.json({ role, modules: selected });
+  res.json({ role, modules: selected, modifyModules });
 });
 router.get("/dashboards", c.dashboard);
 router.get("/kpis", c.dashboard);

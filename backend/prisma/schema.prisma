@@ -50,6 +50,7 @@ model User {
 model RolePolicy {
  role Role @id
  modules String[]
+ modifyModules String[] @default([])
 }
 model SessionFamily {
  id String @id @db.Uuid
@@ -102,6 +103,7 @@ model Task {
  createdAt DateTime @default(now())
  updatedAt DateTime @updatedAt
  @@index([departmentId,status,dueAt])
+ @@index([createdAt])
  @@index([assigneeId,status])
 }
 model Approval {

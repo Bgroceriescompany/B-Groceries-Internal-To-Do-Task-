@@ -3,7 +3,7 @@ import { db } from "../../config/index.js";
 import { calculateKpis } from "../../services/kpis.js";
 import { taskScope } from "../../repositories/tasks.js";
 import { positionKpis, visiblePositionRoster } from "../kpis/positions.js";
-import { access } from "../roles/access.js";
+import { permissions } from "../roles/access.js";
 export async function reportData(
   source: string,
   user: Request["user"],
@@ -108,10 +108,17 @@ export async function reportData(
   }
   if (source === "roles")
     return {
-      headers: ["Role", "Modules"],
+      headers: ["Role", "Modules", "Modify"],
       values: await Promise.all(
         (["ADMIN", "DIRECTOR", "MANAGER", "EMPLOYEE"] as const).map(
-          async (r) => [r, (await access(r)).join(", ")],
+          async (r) => {
+            const policy = await permissions(r);
+            return [
+              r,
+              policy.modules.join(", "),
+              policy.modifyModules.join(", "),
+            ];
+          },
         ),
       ),
     };

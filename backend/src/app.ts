@@ -8,7 +8,7 @@ import { pinoHttp } from "pino-http";
 import swaggerUi from "swagger-ui-express";
 import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
-import { db, logger, origins } from "./config/index.js";
+import { db, logger, isAllowedOrigin } from "./config/index.js";
 import { runScheduledMaintenance } from "./jobs/vercel-maintenance.js";
 import { attachmentLimitMb } from "./modules/tasks/uploads.js";
 import { router } from "./routes/index.js";
@@ -19,10 +19,12 @@ app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(
-  cors({
-    origin: (origin, cb) => cb(null, !origin || origins.includes(origin)),
-    credentials: true,
-  }),
+  cors((req, cb) =>
+    cb(null, {
+      origin: isAllowedOrigin(req.headers.origin, req.headers.host),
+      credentials: true,
+    }),
+  ),
 );
 app.use(pinoHttp({ logger }));
 app.use(express.json({ limit: "1mb" }));

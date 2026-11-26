@@ -16,6 +16,7 @@ const telegramStatus = {
   IN_PROGRESS: "In progress",
   IN_REVIEW: "In review",
   COMPLETED: "Completed",
+  REJECTED: "Changes requested",
 } as const;
 
 export async function createTask(
@@ -75,7 +76,7 @@ export async function createTask(
 }
 export async function transition(
   id: string,
-  status: keyof typeof telegramStatus | "REJECTED",
+  status: keyof typeof telegramStatus,
   comment: string,
   actor: Request["user"],
 ) {
@@ -164,14 +165,13 @@ export async function transition(
     };
   });
   result.notifications.forEach((n) => emitNotification(n.userId, n));
-  if (status !== "REJECTED") {
-    await sendTelegramAlert({
-      name: task.assignee.name,
-      status: telegramStatus[status],
-      time: result.time,
-      kind: "New",
-      task: { title: task.title, assignedBy: task.creator.name },
-    });
-  }
+  await sendTelegramAlert({
+    name: task.assignee.name,
+    status: telegramStatus[status],
+    time: result.time,
+    kind: "New",
+    task: { title: task.title, assignedBy: task.creator.name },
+    ...(status === "REJECTED" ? { comment } : {}),
+  });
   return result.task;
 }

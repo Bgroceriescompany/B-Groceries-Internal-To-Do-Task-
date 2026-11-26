@@ -13,10 +13,10 @@ import {
 } from "./sessions.js";
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
-import { access } from "../modules/roles/access.js";
+import { permissions } from "../modules/roles/access.js";
 export const publicUser = async (u: User) => ({
   id: u.id,
-  modules: await access(u.role),
+  ...(await permissions(u.role)),
   mustChangePassword: u.mustChangePassword,
   email: u.email,
   name: u.name,

@@ -11,7 +11,18 @@ import { createTask, transition } from "../../services/tasks.js";
 import { ensure, HttpError } from "../../utils/errors.js";
 import { validatedAttachment } from "./uploads.js";
 const id = (value: unknown) => z.string().uuid().parse(value);
+// Cambodia uses UTC+7 year-round. A work week begins on Monday at midnight.
+export function weekStart(now: Date) {
+  const offset = 7 * 3600000;
+  const local = new Date(now.getTime() + offset);
+  local.setUTCDate(local.getUTCDate() - ((local.getUTCDay() + 6) % 7));
+  local.setUTCHours(0, 0, 0, 0);
+  return new Date(local.getTime() - offset);
+}
 export const listTasks: RequestHandler = async (req, res) => {
+  const period = z.enum(["week", "all"]).default("all").parse(req.query.period);
+  const overdue = req.query.overdue === "1";
+  const now = new Date();
   const q = pageInput.parse({
     ...req.query,
     ...(res.locals.approvals
@@ -26,7 +37,13 @@ export const listTasks: RequestHandler = async (req, res) => {
   const where = {
     AND: [
       taskScope(req.user),
+      ...(overdue
+        ? [{ status: { not: "COMPLETED" as const }, dueAt: { lt: now } }]
+        : []),
       {
+        ...(period === "week"
+          ? { createdAt: { gte: weekStart(now), lte: now } }
+          : {}),
         title: { contains: q.search, mode: "insensitive" as const },
         ...(q.status ? { status: q.status } : {}),
         ...(q.departmentId ? { departmentId: q.departmentId } : {}),

@@ -20,6 +20,7 @@ import {
   FileBarChart,
   Bell,
   ShieldCheck,
+  Info,
   Settings,
   LogOut,
   Menu,
@@ -75,6 +76,7 @@ const nav = [
   ["notifications", Bell],
   ["audit", ShieldCheck],
   ["settings", Settings],
+  ["about", Info],
 ] as const;
 
 function Modal({
@@ -233,11 +235,15 @@ function TaskAttachments({
 }
 function TaskColumn({
   status,
+  period,
+  overdue,
   search,
   sort,
   onSelect,
 }: {
   status: string;
+  period: string;
+  overdue: boolean;
   search: string;
   sort: string;
   onSelect: (id: string) => void;
@@ -246,12 +252,21 @@ function TaskColumn({
   const [page, setPage] = useState(1);
   const limit = 10;
   const query = useQuery<{ items: Task[]; total: number }>({
-    queryKey: ["task-board", status, search, sort, page],
+    queryKey: ["task-board", status, period, overdue, search, sort, page],
+    refetchInterval: period === "week" ? 60000 : false,
     queryFn: async ({ signal }) =>
       (
         await api.get("/tasks", {
           signal,
-          params: { status, search, sort, page, limit },
+          params: {
+            status,
+            period,
+            overdue: overdue ? 1 : undefined,
+            search,
+            sort,
+            page,
+            limit,
+          },
         })
       ).data,
   });
@@ -421,7 +436,13 @@ function Pagination({
 export default function App() {
   const user = useAuth((state) => state.user);
   if (!user) return null;
-  return user.mustChangePassword ? <FirstPassword /> : <Workspace />;
+  return user.mustChangePassword ? (
+    <FirstPassword />
+  ) : (
+    <Workspace
+      key={JSON.stringify([user.id, user.modules, user.modifyModules])}
+    />
+  );
 }
 function SessionSettings() {
   const { t } = useTranslation();
@@ -519,17 +540,26 @@ function RoleEditor() {
   const { t } = useTranslation();
   const client = useQueryClient();
   const roles = useQuery<
-    { role: string; available: string[]; modules: string[] }[]
+    {
+      role: string;
+      available: string[];
+      editable: string[];
+      modules: string[];
+      modifyModules: string[];
+    }[]
   >({
     queryKey: ["roles"],
     queryFn: async () => (await api.get("/roles")).data,
   });
   const [role, setRole] = useState("EMPLOYEE");
-  const [draft, setDraft] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState<{
+    modules: string[];
+    modifyModules: string[];
+  } | null>(null);
   const row = roles.data?.find((r) => r.role === role);
-  const selected = draft ?? row?.modules ?? [];
+  const selected = draft ?? row;
   const save = useMutation({
-    mutationFn: () => api.put("/roles/" + role, { modules: selected }),
+    mutationFn: () => api.put("/roles/" + role, draft),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["roles"] });
       setDraft(null);
@@ -555,26 +585,46 @@ function RoleEditor() {
           ))}
         </select>
       </label>
-      {row && (
+      {row && selected && (
         <fieldset disabled={role === "ADMIN" || save.isPending}>
           <legend>
-            {t("modules")} · {selected.length} / {row.available.length}
+            {t("modules")} · {selected.modules.length} / {row.available.length}
           </legend>
           {row.available.map((m) => (
             <label key={m}>
-              <input
-                type="checkbox"
-                checked={selected.includes(m)}
+              <span>{t(m)}</span>
+              <select
+                aria-label={t(m)}
+                value={
+                  selected.modifyModules.includes(m)
+                    ? "modify"
+                    : selected.modules.includes(m)
+                      ? "view"
+                      : "hidden"
+                }
                 onChange={(e) => {
-                  setDraft(
-                    e.target.checked
-                      ? [...selected, m]
-                      : selected.filter((x) => x !== m),
-                  );
+                  const level = e.target.value;
+                  setDraft({
+                    modules: row.available.filter((key) =>
+                      key === m
+                        ? level !== "hidden"
+                        : selected.modules.includes(key),
+                    ),
+                    modifyModules: row.editable.filter((key) =>
+                      key === m
+                        ? level === "modify"
+                        : selected.modifyModules.includes(key),
+                    ),
+                  });
                   save.reset();
                 }}
-              />
-              {t(m)}
+              >
+                <option value="hidden">{t("hiddenAccess")}</option>
+                <option value="view">{t("viewAccess")}</option>
+                {row.editable.includes(m) && (
+                  <option value="modify">{t("modifyAccess")}</option>
+                )}
+              </select>
             </label>
           ))}
         </fieldset>
@@ -724,6 +774,7 @@ const reportHeaders: Record<string, string> = {
   Action: "reportAction",
   Entity: "reportEntity",
   Modules: "modules",
+  Modify: "modifyAccess",
 };
 type ReportPreview = {
   headers: string[];
@@ -984,18 +1035,21 @@ function Workspace() {
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search);
   const [status, setStatus] = useState("");
+  const [period, setPeriod] = useState("week");
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [sort, setSort] = useState("dueAt");
   const [toast, setToast] = useState("");
   const [review, setReview] = useState("");
   const [editMember, setEditMember] = useState<User | null>(null);
   const can = (key: string) =>
     key === "settings" || !!user.modules?.includes(key);
+  const canModify = (key: string) => !!user.modifyModules?.includes(key);
   const [credential, setCredential] = useState<{
     email: string;
     temporaryPassword: string;
   } | null>(null);
   const sources = [
-    ...(user.modules ?? []).filter((m) => m !== "reports"),
+    ...(user.modules ?? []).filter((m) => m !== "reports" && m !== "about"),
     ...(can("kpis") ? ["positions", "personal"] : []),
     ...(user.role === "ADMIN" ? ["roles"] : []),
   ];
@@ -1012,6 +1066,7 @@ function Workspace() {
     setPage(1);
     setSearch("");
     setStatus("");
+    setPeriod("week");
   };
   useEffect(() => {
     if (
@@ -1042,12 +1097,14 @@ function Workspace() {
       name: string;
       performance: Record<string, number>;
       _count: { users: number; tasks: number };
+      activeMembers: number;
     }[]
   >({
     queryKey: ["departments"],
     enabled: view === "departments" || (view === "employees" && admin),
     queryFn: async () => (await api.get("/departments")).data,
   });
+  const department = departments.data?.find((d) => d.id === departmentId);
   const members = useQuery<{ items: User[]; total: number }>({
     enabled: view === "employees",
     queryKey: ["users", view === "employees" ? page : 1],
@@ -1077,7 +1134,9 @@ function Workspace() {
       debouncedSearch,
       status,
       sort,
+      view === "tasks" ? period : "all",
     ],
+    refetchInterval: view === "tasks" && period === "week" ? 60000 : false,
     queryFn: async ({ signal }) =>
       (
         await api.get(view === "approvals" ? "/approvals" : "/tasks", {
@@ -1089,7 +1148,11 @@ function Workspace() {
             status:
               view === "approvals"
                 ? status || "IN_REVIEW"
-                : status || undefined,
+                : status === "OVERDUE"
+                  ? undefined
+                  : status || undefined,
+            period: view === "tasks" ? period : "all",
+            overdue: status === "OVERDUE" ? 1 : undefined,
             sort,
           },
         })
@@ -1098,6 +1161,12 @@ function Workspace() {
       view === "approvals" ||
       (can("tasks") && !boardActive && ["overview", "tasks"].includes(view)),
   });
+  useEffect(() => {
+    if (view === "tasks" && !boardActive && tasks.data) {
+      const lastPage = Math.max(1, Math.ceil(tasks.data.total / 20));
+      if (page > lastPage) setPage(lastPage);
+    }
+  }, [view, boardActive, tasks.data, page]);
   const notifications = useQuery<{
     items: {
       id: string;
@@ -1283,8 +1352,17 @@ function Workspace() {
     </button>
   );
   const connection = useQuery({
-    queryKey: ["connection"],
-    queryFn: async () => (await api.get("/auth/me")).data,
+    queryKey: ["connection", user.id],
+    queryFn: async () => {
+      const sessionId = useAuth.getState().session?.id;
+      const current = (await api.get<User>("/auth/me")).data;
+      if (
+        useAuth.getState().session?.id === sessionId &&
+        useAuth.getState().user?.id === current.id
+      )
+        useAuth.setState({ user: current });
+      return current;
+    },
     refetchInterval: 60000,
     retry: false,
   });
@@ -1409,19 +1487,21 @@ function Workspace() {
               {pageSubtitle && <p>{t(pageSubtitle)}</p>}
             </div>
             {manager &&
-              can("tasks") &&
+              canModify("tasks") &&
               ["overview", "tasks", "approvals"].includes(view) && (
                 <Button onClick={() => setModal("task")}>
                   <Plus size={17} />
                   {t("newTask")}
                 </Button>
               )}
-            {view === "departments" && executive && (
-              <Button onClick={() => setModal("department")}>
-                <Plus size={17} />
-                {t("addDepartment")}
-              </Button>
-            )}
+            {view === "departments" &&
+              executive &&
+              canModify("departments") && (
+                <Button onClick={() => setModal("department")}>
+                  <Plus size={17} />
+                  {t("addDepartment")}
+                </Button>
+              )}
             {view === "employees" && admin && (
               <Button onClick={() => setModal("user")}>
                 <Plus size={17} />
@@ -1445,7 +1525,11 @@ function Workspace() {
           ) : (
             <>
               {["overview", "kpis"].includes(view) && (
-                <>
+                <div
+                  className={
+                    view === "kpis" ? "performance-layout" : "overview-layout"
+                  }
+                >
                   {view === "kpis" && stats.data && (
                     <PositionPerformance data={stats.data} name={user.name} />
                   )}
@@ -1459,6 +1543,26 @@ function Workspace() {
                       ] as const
                     ).map(([label, key, Icon, color]) => (
                       <article className="stat-card" key={key}>
+                        {view === "overview" && can("tasks") && (
+                          <button
+                            className="card-action"
+                            aria-label={t(label) + " · " + t("tasks")}
+                            onClick={() => {
+                              go("tasks");
+                              setPeriod("all");
+                              setStatus(
+                                (
+                                  {
+                                    total: "",
+                                    completed: "COMPLETED",
+                                    inReview: "IN_REVIEW",
+                                    overdue: "OVERDUE",
+                                  } as const
+                                )[key],
+                              );
+                            }}
+                          />
+                        )}
                         <div>
                           <span>{t(label)}</span>
                           <span className={"stat-icon " + color}>
@@ -1555,7 +1659,7 @@ function Workspace() {
                       ))}
                     </div>
                   )}
-                </>
+                </div>
               )}
               {view === "overview" && can("tasks") && (
                 <section className="panel task-panel">
@@ -1612,7 +1716,20 @@ function Workspace() {
                         }}
                       />
                     </label>
-                    {view === "tasks" && !boardActive && (
+                    {view === "tasks" && (
+                      <select
+                        aria-label={t("taskPeriod")}
+                        value={period}
+                        onChange={(e) => {
+                          setPeriod(e.target.value);
+                          setPage(1);
+                        }}
+                      >
+                        <option value="week">{t("thisWeek")}</option>
+                        <option value="all">{t("allTime")}</option>
+                      </select>
+                    )}
+                    {view === "tasks" && (
                       <select
                         aria-label={t("status")}
                         value={status}
@@ -1628,9 +1745,10 @@ function Workspace() {
                           "IN_REVIEW",
                           "COMPLETED",
                           "REJECTED",
+                          "OVERDUE",
                         ].map((s) => (
                           <option key={s} value={s}>
-                            {t(s)}
+                            {t(s === "OVERDUE" ? "overdue" : s)}
                           </option>
                         ))}
                       </select>
@@ -1683,15 +1801,30 @@ function Workspace() {
                         "IN_REVIEW",
                         "COMPLETED",
                         "REJECTED",
-                      ].map((column) => (
-                        <TaskColumn
-                          key={column + debouncedSearch + sort}
-                          status={column}
-                          search={debouncedSearch}
-                          sort={sort}
-                          onSelect={setSelected}
-                        />
-                      ))}
+                      ]
+                        .filter(
+                          (column) =>
+                            !status ||
+                            status === column ||
+                            (status === "OVERDUE" && column !== "COMPLETED"),
+                        )
+                        .map((column) => (
+                          <TaskColumn
+                            key={JSON.stringify([
+                              column,
+                              debouncedSearch,
+                              sort,
+                              period,
+                              status,
+                            ])}
+                            period={period}
+                            overdue={status === "OVERDUE"}
+                            status={column}
+                            search={debouncedSearch}
+                            sort={sort}
+                            onSelect={setSelected}
+                          />
+                        ))}
                     </div>
                   ) : (
                     <>
@@ -1714,6 +1847,11 @@ function Workspace() {
                   {departments.data?.length ? (
                     departments.data.map((d) => (
                       <section className="panel department-card" key={d.id}>
+                        <button
+                          className="card-action"
+                          aria-label={d.name + " · " + t("employees")}
+                          onClick={() => setDepartmentId(d.id)}
+                        />
                         <div className="department-icon">
                           <Building2 size={24} />
                         </div>
@@ -1770,7 +1908,7 @@ function Workspace() {
                           {["name", "department", "role", "status"].map((k) => (
                             <th key={k}>{t(k)}</th>
                           ))}
-                          {admin && <th />}
+                          {canModify("employees") && <th />}
                         </tr>
                       </thead>
                       <tbody>
@@ -1799,9 +1937,9 @@ function Workspace() {
                                 value={u.active ? "enabled" : "disabled"}
                               />
                             </td>
-                            {admin && (
+                            {canModify("employees") && (
                               <td>
-                                {u.id === user.id && (
+                                {(u.id === user.id || !admin) && (
                                   <Button
                                     variant="ghost"
                                     size="sm"
@@ -1810,7 +1948,7 @@ function Workspace() {
                                     {t("position")}
                                   </Button>
                                 )}
-                                {u.id !== user.id && (
+                                {admin && u.id !== user.id && (
                                   <>
                                     <Button
                                       variant="ghost"
@@ -1859,18 +1997,20 @@ function Workspace() {
                     <span>
                       {t("unread")}: {notifications.data?.unread ?? 0}
                     </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!hasUnread || mutation.isPending}
-                      onClick={() =>
-                        mutate("/notifications/read-all", {}, "patch").catch(
-                          () => {},
-                        )
-                      }
-                    >
-                      <CheckCheck size={16} /> {t("markAllRead")}
-                    </Button>
+                    {canModify("notifications") && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!hasUnread || mutation.isPending}
+                        onClick={() =>
+                          mutate("/notifications/read-all", {}, "patch").catch(
+                            () => {},
+                          )
+                        }
+                      >
+                        <CheckCheck size={16} /> {t("markAllRead")}
+                      </Button>
+                    )}
                   </div>
                   {notifications.data?.items.length ? (
                     notifications.data.items.map((n) => {
@@ -1891,7 +2031,8 @@ function Workspace() {
                               className="notification-link"
                               onClick={() => {
                                 setSelected(n.taskId);
-                                if (!n.read) void markRead();
+                                if (!n.read && canModify("notifications"))
+                                  void markRead();
                               }}
                             >
                               <span>{n.message}</span>
@@ -1908,7 +2049,7 @@ function Workspace() {
                               </small>
                             </div>
                           )}
-                          {!n.read && (
+                          {!n.read && canModify("notifications") && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -1964,6 +2105,12 @@ function Workspace() {
                     limit={20}
                     set={setPage}
                   />
+                </section>
+              )}
+              {view === "about" && (
+                <section className="panel about-panel" lang="en">
+                  <p>Made By IT Deverloper Thoeun SokHeng</p>
+                  <p>Version 0.5</p>
                 </section>
               )}
               {view === "settings" && (
@@ -2073,12 +2220,16 @@ function Workspace() {
       )}
       {editMember && (
         <Modal
-          title={editMember.name + " · " + t("role")}
+          title={
+            editMember.name +
+            " · " +
+            t(admin && editMember.id !== user.id ? "role" : "position")
+          }
           onClose={() => setEditMember(null)}
         >
           <DataForm
             fields={
-              editMember.id === user.id
+              editMember.id === user.id || !admin
                 ? [
                     {
                       name: "position",
@@ -2119,6 +2270,51 @@ function Workspace() {
               setEditMember(null);
             }}
           />
+        </Modal>
+      )}
+      {department && (
+        <Modal
+          title={department.name}
+          onClose={() => {
+            setDepartmentId(null);
+            setModal(null);
+          }}
+        >
+          <dl className="department-headcount">
+            <div>
+              <dt>{t("employees")}</dt>
+              <dd>{department._count.users}</dd>
+            </div>
+            <div>
+              <dt>{t("enabled")}</dt>
+              <dd>{department.activeMembers}</dd>
+            </div>
+            <div>
+              <dt>{t("disabled")}</dt>
+              <dd>{department._count.users - department.activeMembers}</dd>
+            </div>
+          </dl>
+          {canModify("departments") &&
+            (modal === "rename" ? (
+              <DataForm
+                fields={[
+                  {
+                    name: "name",
+                    label: "name",
+                    required: true,
+                    initial: department.name,
+                  },
+                ]}
+                onSave={async (data) => {
+                  await mutate("/departments/" + department.id, data, "patch");
+                  setModal(null);
+                }}
+              />
+            ) : (
+              <Button variant="outline" onClick={() => setModal("rename")}>
+                {t("renameDepartment")}
+              </Button>
+            ))}
         </Modal>
       )}
       {modal === "department" && (
@@ -2313,7 +2509,7 @@ function Workspace() {
                 <dd>{task.weight}</dd>
               </dl>
               <div className="task-actions">
-                {can("tasks") &&
+                {canModify("tasks") &&
                   (task.assigneeId === user.id || admin) &&
                   ["TODO", "REJECTED"].includes(task.status) && (
                     <Button
@@ -2329,7 +2525,7 @@ function Workspace() {
                       {t("start")}
                     </Button>
                   )}
-                {can("tasks") &&
+                {canModify("tasks") &&
                   (task.assigneeId === user.id || admin) &&
                   task.status === "IN_PROGRESS" && (
                     <Button
@@ -2346,7 +2542,7 @@ function Workspace() {
                     </Button>
                   )}
                 {manager &&
-                  can("approvals") &&
+                  canModify("approvals") &&
                   task.status === "IN_REVIEW" &&
                   task.assigneeId !== user.id && (
                     <>
@@ -2409,7 +2605,7 @@ function Workspace() {
                 files={task.attachments}
                 download={download}
               />
-              {can("tasks") && (
+              {canModify("tasks") && (
                 <label className="upload-label">
                   <Paperclip size={17} />
                   {t("upload")}

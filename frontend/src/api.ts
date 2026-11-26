@@ -7,6 +7,7 @@ export type User = {
   role: string;
   departmentId: string | null;
   modules?: string[];
+  modifyModules?: string[];
   mustChangePassword?: boolean;
   position?: string | null;
   active?: boolean;

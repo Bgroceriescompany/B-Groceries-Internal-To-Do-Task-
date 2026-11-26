@@ -135,7 +135,9 @@ The day-to-day flow is **set up departments and people → assign work → submi
 | **Department Manager** | Assign and review work for their department. See their department's records.                                                        |
 | **Employee**           | Start and submit their own assigned tasks. View their own task records and KPIs through enabled modules.                            |
 
-Module settings determine which pages appear. Record access still follows the user's role and department. Administrators retain access to all modules.
+In **Team members → Manage roles**, choose **Hidden**, **View**, or **Modify**, then save. Hidden removes a module from navigation and blocks its API and report source. View opens the module. Modify enables its supported actions within the person's existing record scope. For example, it can allow department renaming or editing a team member's job position. Only administrators can change account access. Analytics and report modules have viewing and export actions. Administrators retain full access.
+
+Open a department card to see its total, active, and inactive headcounts. In **Tasks**, the table and board initially show tasks created since Monday at midnight in Cambodia. Choose **All time** to reopen older work. The weekly change affects the displayed list only. Task records, review history, attachments, and report exports remain available. On **Overview**, select Total tasks, Completed, Awaiting review, or Overdue to open the matching all-time task list.
 
 ### 2. Create and assign a task
 
@@ -209,7 +211,7 @@ Create a bot with BotFather and give it access to the destination chat. Use a ch
 
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `backend/.env` for local npm development, the root `.env` for Docker Compose, or the server environment variables for Vercel. Restart the API and any maintenance worker after changing these values. Telegram delivery is enabled when both fields are set.
 
-Successful sign-ins, explicit sign-outs, new assignments, and task moves to In Progress, In Review, or Completed send a **New** alert. Creating the next occurrence of a recurring task sends a **Repeat** alert when maintenance is running. Each message includes the name, event or task status, and Phnom Penh time. Task alerts also show the task title and who assigned it. Telegram delivery failures are logged and the app still completes the requested action.
+Successful sign-ins, explicit sign-outs, new assignments, and task moves to In Progress, In Review, Changes requested, or Completed send a **New** alert. A Changes requested alert includes the reviewer's comment when supplied. Creating the next occurrence of a recurring task sends a **Repeat** alert when maintenance is running. Each message includes the name, event or task status, and Phnom Penh time. Task alerts also show the task title and who assigned it. Telegram delivery failures are logged and the app still completes the requested action.
 
 Unfinished tasks send a **Due soon** alert when a reminder check finds them within 24 hours of the deadline, and an **Overdue** alert when a check finds them past the deadline. Each reminder is sent once per task and includes the deadline. The maintenance worker or Vercel Cron runs these checks. When running just the backend locally, set `LOCAL_DUE_REMINDERS=1` in `backend/.env` and restart it to check every minute.
 
@@ -269,6 +271,8 @@ Add these variables in **Vercel → Settings → Environment Variables** for **P
 | `CORS_ORIGINS`  | Add your exact HTTPS custom domain if you use one. Vercel's generated production and deployment URLs are read from system environment variables. |
 
 Keep **Automatically expose System Environment Variables** enabled. Remove any old `VITE_BACKEND_ORIGIN` project setting from the earlier split deployment. Use separate database credentials for any preview environment and apply migrations to that database before testing the API there. Production Git pushes build both workspaces, apply pending Prisma migrations, seed the initial administrator, and deploy the app. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
+
+If sign-in returns **403: Origin is not allowed**, set `CORS_ORIGINS` in Vercel's **Production** environment to your exact site origin, without a path, then redeploy. For this installation use `https://frontend-b-groceries.vercel.app` (no trailing slash). Separate additional trusted origins with commas. Do not use `*` or allow every `vercel.app` site. The Vercel API handler also accepts HTTPS requests whose browser Origin exactly matches that request's Host, so production aliases, custom domains, and preview URLs work without depending on a single generated URL. Forwarded-host headers do not grant access; external origins still require explicit configuration. Both CORS and write-request validation use the same policy.
 
 After the first deploy, open the deployment URL. Sign in, reload to check session refresh, open Tasks, and try an attachment upload and download. Attachments uploaded on Vercel persist in Neon. The upload limit is 4 MB per file on Vercel. Files saved to the original Docker volume require a separate transfer to be available on Vercel.
 

@@ -7,6 +7,7 @@ export {
 export {
   departments,
   addDepartment,
+  renameDepartment,
 } from "../modules/departments/controller.js";
 export { users, addUser, updateUser } from "../modules/users/controller.js";
 export { dashboard } from "../modules/dashboards/controller.js";

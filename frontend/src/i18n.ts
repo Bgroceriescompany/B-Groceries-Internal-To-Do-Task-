@@ -1,6 +1,13 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 const en = {
+  hiddenAccess: "Hidden",
+  viewAccess: "View",
+  modifyAccess: "Modify",
+  thisWeek: "Created this week",
+  allTime: "All time",
+  taskPeriod: "Task period",
+  renameDepartment: "Rename department",
   autoLogout: "Automatic logout",
   autoLogoutHelp:
     "Sign out after no mouse, keyboard, touch, or scroll activity. This preference applies to your sessions. Default: 3 minutes.",
@@ -50,6 +57,7 @@ const en = {
   notifications: "Notifications",
   audit: "Audit log",
   settings: "Settings",
+  about: "About",
   workspace: "WORKSPACE",
   management: "MANAGEMENT",
   signOut: "Sign out",
@@ -108,6 +116,8 @@ const en = {
   name: "Name",
   role: "Role",
   signIn: "Sign in",
+  forgotPassword: "Forgot your password?",
+  contactItTelegram: "Contact IT on Telegram",
   signInTitle: "Welcome back",
   signInSub: "Sign in to your B’GROCERIES workspace.",
   accountability: "Better work. Shared accountability.",
@@ -194,6 +204,13 @@ const en = {
   darkTheme: "Switch to dark theme",
 };
 const km: Record<string, string> = {
+  hiddenAccess: "លាក់",
+  viewAccess: "មើល",
+  modifyAccess: "កែប្រែ",
+  thisWeek: "បានបង្កើតក្នុងសប្ដាហ៍នេះ",
+  allTime: "គ្រប់ពេល",
+  taskPeriod: "រយៈពេលនៃកិច្ចការ",
+  renameDepartment: "ប្ដូរឈ្មោះផ្នែក",
   autoLogout: "ចាកចេញដោយស្វ័យប្រវត្តិ",
   autoLogoutHelp:
     "ចាកចេញនៅពេលគ្មានសកម្មភាពកណ្ដុរ ក្ដារចុច ការប៉ះ ឬការរមូរ។ ជម្រើសនេះអនុវត្តចំពោះវគ្គប្រើប្រាស់របស់អ្នក។ លំនាំដើម៖ ៣ នាទី។",
@@ -241,6 +258,7 @@ const km: Record<string, string> = {
   notifications: "ការជូនដំណឹង",
   audit: "កំណត់ហេតុសកម្មភាព",
   settings: "ការកំណត់",
+  about: "អំពីប្រព័ន្ធ",
   workspace: "កន្លែងធ្វើការ",
   management: "ការគ្រប់គ្រង",
   signOut: "ចាកចេញ",
@@ -299,6 +317,8 @@ const km: Record<string, string> = {
   name: "ឈ្មោះ",
   role: "តួនាទី",
   signIn: "ចូលប្រើ",
+  forgotPassword: "ភ្លេចពាក្យសម្ងាត់មែនទេ?",
+  contactItTelegram: "ទាក់ទងក្រុម IT តាម Telegram",
   signInTitle: "សូមស្វាគមន៍",
   signInSub: "ចូលប្រើកន្លែងធ្វើការ B’GROCERIES។",
   accountability: "ការងារល្អ។ ទំនួលខុសត្រូវរួមគ្នា។",

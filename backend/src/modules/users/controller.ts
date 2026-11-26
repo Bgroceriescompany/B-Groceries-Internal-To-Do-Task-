@@ -95,10 +95,28 @@ export const updateUser: RequestHandler = async (req, res) => {
     400,
     "Use another administrator to change your own access",
   );
+  if (req.user.role !== "ADMIN") {
+    ensure(
+      Object.keys(req.body).every((k) => k === "position"),
+      403,
+      "Only administrators may change account access",
+    );
+    if (req.user.role === "EMPLOYEE")
+      ensure(userId === req.user.id, 403, "Permission denied");
+  }
   res.json(
     await db.$transaction(async (tx) => {
       const u = await tx.user.update({
-        where: { id: userId },
+        where: {
+          id: userId,
+          ...(req.user.role === "MANAGER"
+            ? {
+                departmentId:
+                  req.user.departmentId ??
+                  "00000000-0000-0000-0000-000000000000",
+              }
+            : {}),
+        },
         data,
         select: {
           id: true,

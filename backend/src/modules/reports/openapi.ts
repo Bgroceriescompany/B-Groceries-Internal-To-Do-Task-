@@ -21,6 +21,7 @@ const endpoints = [
   ["get", "/attachments/{id}", "Download authorized file"],
   ["get", "/departments", "List departments"],
   ["post", "/departments", "Create department", "DepartmentInput"],
+  ["patch", "/departments/{id}", "Rename department", "DepartmentInput"],
   ["get", "/users", "List team members"],
   ["get", "/employees", "List employees"],
   [
@@ -80,6 +81,15 @@ for (const [method, path, summary, schema] of endpoints) {
         name,
         schema: { type: "integer", minimum: 1 },
       })),
+    );
+  if (method === "get" && path === "/tasks")
+    parameters.push(
+      {
+        in: "query",
+        name: "period",
+        schema: { type: "string", enum: ["week", "all"], default: "all" },
+      },
+      { in: "query", name: "overdue", schema: { type: "string", enum: ["1"] } },
     );
   if (path === "/notifications" && method === "get")
     parameters.push({
@@ -222,7 +232,10 @@ export const openapi = {
       RoleModules: {
         type: "object",
         required: ["modules"],
-        properties: { modules: { type: "array", items: { type: "string" } } },
+        properties: {
+          modules: { type: "array", items: { type: "string" } },
+          modifyModules: { type: "array", items: { type: "string" } },
+        },
       },
       Password: {
         type: "object",
