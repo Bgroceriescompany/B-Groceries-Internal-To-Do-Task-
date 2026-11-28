@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "./ui/button";
@@ -32,28 +32,43 @@ export function Language() {
     </div>
   );
 }
+export const themeOptions = [
+  { id: "light", mode: "light" },
+  { id: "dark", mode: "dark" },
+  { id: "ocean", mode: "light" },
+  { id: "forest", mode: "dark" },
+  { id: "lavender", mode: "light" },
+  { id: "sand", mode: "light" },
+  { id: "midnight", mode: "dark" },
+] as const;
+
 export function useThemePreference() {
-  const [light, setLight] = useState(
-    () => localStorage.getItem("kpi-theme") === "light",
-  );
-  useEffect(() => {
-    document.documentElement.dataset.theme = light ? "light" : "dark";
-    localStorage.setItem("kpi-theme", light ? "light" : "dark");
-  }, [light]);
-  return { light, setLight };
+  const [choice, setChoice] = useState(() => {
+    const saved = localStorage.getItem("kpi-theme");
+    return themeOptions.find(option => option.id === saved) ?? themeOptions[1];
+  });
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = choice.mode;
+    if (choice.id === choice.mode) delete root.dataset.palette;
+    else root.dataset.palette = choice.id;
+    localStorage.setItem("kpi-theme", choice.id);
+  }, [choice]);
+  return { choice, setChoice };
 }
 export function ThemeToggle({
-  light,
-  setLight,
+  choice,
+  setChoice,
 }: ReturnType<typeof useThemePreference>) {
   const { t } = useTranslation();
+  const light = choice.mode === "light";
   const label = t(light ? "darkTheme" : "lightTheme");
   return (
     <Button
       variant="outline"
       size="icon"
       className="theme-toggle"
-      onClick={() => setLight(!light)}
+      onClick={() => setChoice(light ? themeOptions[1] : themeOptions[0])}
       aria-label={label}
       title={label}
     >

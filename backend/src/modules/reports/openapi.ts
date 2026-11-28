@@ -30,7 +30,17 @@ const endpoints = [
     "Create user and return one-time display of temporary password",
     "UserInput",
   ],
-  ["patch", "/users/{id}", "Change access", "UserAccess"],
+  [
+    "patch",
+    "/users/{id}",
+    "Edit member profile or account access",
+    "UserAccess",
+  ],
+  [
+    "post",
+    "/users/{id}/reset-password",
+    "Reset a member password and return a temporary password",
+  ],
   ["get", "/assignment", "Department and assignee options"],
   ["put", "/roles/{role}", "Set modules available to a role", "RoleModules"],
   ["get", "/roles", "Role permissions"],
@@ -243,7 +253,7 @@ export const openapi = {
         properties: {
           confirmPassword: {
             type: "string",
-            description: "Required on first login",
+            description: "Must match the new password when supplied. Required on first login.",
           },
           currentPassword: str,
           newPassword: { type: "string", minLength: 12 },
@@ -307,6 +317,8 @@ export const openapi = {
       UserAccess: {
         type: "object",
         properties: {
+          name: { type: "string", minLength: 2, maxLength: 100 },
+          email: { type: "string", format: "email" },
           position: { type: "string", maxLength: 100, nullable: true },
           active: { type: "boolean" },
           role,

@@ -79,7 +79,9 @@ export function DataForm({
               required={f.required}
               min={f.min}
               max={f.max}
-              autoComplete={f.type === "password" ? "new-password" : undefined}
+              autoComplete={f.type === "password"
+                ? f.name === "currentPassword" ? "current-password" : "new-password"
+                : undefined}
             />
           )}{" "}
           {form.formState.errors[f.name] && (

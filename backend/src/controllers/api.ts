@@ -9,7 +9,12 @@ export {
   addDepartment,
   renameDepartment,
 } from "../modules/departments/controller.js";
-export { users, addUser, updateUser } from "../modules/users/controller.js";
+export {
+  users,
+  addUser,
+  updateUser,
+  resetUserPassword,
+} from "../modules/users/controller.js";
 export { dashboard } from "../modules/dashboards/controller.js";
 export {
   notifications,

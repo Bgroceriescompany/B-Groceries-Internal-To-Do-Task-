@@ -71,6 +71,83 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     });
     await db.$disconnect();
   });
+  it("filters the member directory by department within the viewer's scope", async () => {
+    const roster = (token: string, departmentId: string) =>
+      request(app)
+        .get("/api/users")
+        .query({ departmentId, limit: 1 })
+        .auth(token, { type: "bearer" })
+        .expect(200);
+    const own = await roster(adminToken, department.id);
+    expect(own.body.total).toBe(3);
+    expect(own.body.items).toHaveLength(1);
+    const otherTeam = await roster(adminToken, other.id);
+    expect(otherTeam.body.items[0].id).toBe(outsider.id);
+    expect((await roster(managerToken, other.id)).body.total).toBe(0);
+    expect((await roster(employeeToken, department.id)).body.items[0].id).toBe(
+      employee.id,
+    );
+  });
+  it("lets an admin edit a member, toggle access and issue a compulsory password reset", async () => {
+    const { login } = await import("../src/services/auth.js");
+    const member = await db.user.create({
+      data: {
+        name: "Test member",
+        email: randomUUID() + "@test.local",
+        passwordHash: employee.passwordHash,
+        role: "EMPLOYEE",
+        departmentId: other.id,
+      },
+    });
+    ids.push(member.id);
+    const url = "/api/users/" + member.id;
+    const patch = (body: object) =>
+      request(app).patch(url).auth(adminToken, { type: "bearer" }).send(body);
+    const reset = (token: string) =>
+      request(app)
+        .post(url + "/reset-password")
+        .auth(token, { type: "bearer" });
+    const email = randomUUID() + "@test.local";
+    await patch({ email: admin.email }).expect(409);
+    const edited = await patch({
+      name: "New name",
+      email: email.toUpperCase(),
+    }).expect(200);
+    expect(edited.body).toMatchObject({ name: "New name", email });
+    await expect(login(member.email, password)).rejects.toThrow();
+    await patch({ active: false }).expect(200);
+    await expect(login(email, password)).rejects.toThrow();
+    await patch({ active: true }).expect(200);
+    const signedIn = await login(email, password);
+    await reset(managerToken).expect(403);
+    const result = await reset(adminToken).expect(200);
+    expect(result.headers["cache-control"]).toBe("no-store");
+    expect(result.body.email).toBe(email);
+    await request(app)
+      .get("/api/auth/me")
+      .auth(signedIn.accessToken, { type: "bearer" })
+      .expect(401);
+    await request(app)
+      .post("/api/auth/refresh")
+      .set("Cookie", "refresh=" + signedIn.refresh)
+      .expect(401);
+    await expect(login(email, password)).rejects.toThrow();
+    const next = await login(email, result.body.temporaryPassword);
+    expect(next.user.mustChangePassword).toBe(true);
+    await request(app)
+      .get("/api/tasks")
+      .auth(next.accessToken, { type: "bearer" })
+      .expect(403);
+    expect(
+      await db.audit.count({
+        where: {
+          actorId: admin.id,
+          entityId: member.id,
+          action: "USER_PASSWORD_RESET",
+        },
+      }),
+    ).toBe(1);
+  });
   it("requires an employee to replace the generated credential before opening modules", async () => {
     const email = randomUUID() + "@test.local";
     const added = await request(app)
@@ -120,6 +197,14 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       .send({ email, password })
       .expect(200);
     expect(again.body.user.mustChangePassword).toBe(false);
+    const nextPassword = password + "Next";
+    const change = (confirmPassword: string) =>
+      request(app)
+        .post("/api/auth/password")
+        .auth(again.body.accessToken, { type: "bearer" })
+        .send({ currentPassword: password, newPassword: nextPassword, confirmPassword });
+    await change(password).expect(400);
+    await change(nextPassword).expect(200);
   });
   it("enforces module policies for existing sessions and report exports", async () => {
     const prev = await db.rolePolicy.findUnique({ where: { role: "MANAGER" } });
@@ -450,7 +535,11 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       .auth(employeeToken, { type: "bearer" })
       .expect(200);
     expect(csv.text).toContain('"Assigned by"');
-    expect(csv.text).toContain(task.startAt);
+    expect(csv.text).toContain('"Start date (UTC+7)"');
+    const localStart = new Date(Date.parse(task.startAt) + 7 * 3600000);
+    expect(csv.text).toContain(
+      localStart.toISOString().slice(0, 19).replace("T", " "),
+    );
     const outsider = await request(app)
       .get("/api/reports/preview")
       .query(query)

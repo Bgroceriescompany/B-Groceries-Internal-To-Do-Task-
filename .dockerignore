@@ -10,3 +10,5 @@ node_modules
 backups
 ops/certs
 **/uploads
+tmp
+output

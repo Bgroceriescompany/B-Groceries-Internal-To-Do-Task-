@@ -16,6 +16,9 @@ import {
   ClipboardList,
   CheckCheck,
   Building2,
+  BriefcaseBusiness,
+  ContactRound,
+  type LucideIcon,
   Users,
   ChartNoAxesCombined,
   FileBarChart,
@@ -31,8 +34,6 @@ import {
   Search,
   PanelLeft,
   PanelTop,
-  Moon,
-  Sun,
   X,
   Download,
   Clock,
@@ -61,6 +62,7 @@ import {
   Brand,
   Language,
   useThemePreference,
+  themeOptions,
   ThemeToggle,
 } from "./components/Account";
 const DashboardCharts = lazy(() => import("./components/DashboardCharts"));
@@ -80,6 +82,12 @@ const nav = [
   ["settings", Settings],
   ["about", Info],
 ] as const;
+
+const reportIcons: Record<string, LucideIcon> = {
+  ...Object.fromEntries(nav),
+  positions: BriefcaseBusiness,
+  personal: ContactRound,
+};
 
 const taskActionLabels = {
   create: ["newTask", "creatingTask"],
@@ -153,6 +161,68 @@ function Empty() {
 function Badge({ value }: { value: string }) {
   const { t } = useTranslation();
   return <span className={"badge " + value.toLowerCase()}>{t(value)}</span>;
+}
+function DepartmentMembers({ departmentId }: { departmentId: string }) {
+  const { t } = useTranslation();
+  const [page, setPage] = useState(1);
+  const limit = 10;
+  const members = useQuery({
+    queryKey: ["users", "department", departmentId, page],
+    queryFn: async ({ signal }) =>
+      (
+        await api.get<{ items: User[]; total: number }>("/users", {
+          params: { departmentId, page, limit },
+          signal,
+        })
+      ).data,
+  });
+  return (
+    <section className="department-roster">
+      <h3>{t("employees")}</h3>
+      {members.isPending ? (
+        <p role="status">{t("loading")}</p>
+      ) : members.isError ? (
+        <div role="alert">
+          <p>{t("accessError")}</p>
+          <Button variant="outline" onClick={() => void members.refetch()}>
+            {t("retry")}
+          </Button>
+        </div>
+      ) : (
+        <>
+          {members.data.items.length ? (
+            <ul>
+              {members.data.items.map((member) => (
+                <li key={member.id}>
+                  <div>
+                    <strong className="member-name">{member.name}</strong>
+                    <span className="member-position">
+                      {member.position || t("unassignedPosition")}
+                    </span>
+                    <small>{member.email}</small>
+                  </div>
+                  <div className="member-badges">
+                    <Badge value={member.role} />
+                    <Badge value={member.active ? "enabled" : "disabled"} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{t("noVisibleMembers")}</p>
+          )}
+          {(page > 1 || members.data.total > limit) && (
+            <Pagination
+              page={page}
+              total={members.data.total}
+              limit={limit}
+              set={setPage}
+            />
+          )}
+        </>
+      )}
+    </section>
+  );
 }
 function AttachmentPreview({
   file,
@@ -518,10 +588,28 @@ function SessionSettings() {
     </fieldset>
   );
 }
+function ChangePasswordForm() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  return (
+    <DataForm
+      fields={["currentPassword", "newPassword", "confirmPassword"].map(
+        (name) => ({ name, label: name, type: "password", required: true }),
+      )}
+      onSave={async (data) => {
+        if (data.newPassword !== data.confirmPassword)
+          throw new Error(t("mismatch"));
+        await api.post("/auth/password", data);
+        client.clear();
+        useAuth.getState().set(null, null);
+      }}
+      submit="changePassword"
+    />
+  );
+}
 function FirstPassword() {
   const theme = useThemePreference();
   const { t } = useTranslation();
-  const client = useQueryClient();
   return (
     <main className="password-screen">
       <section className="panel">
@@ -532,19 +620,7 @@ function FirstPassword() {
         </div>
         <h1>{t("changePassword")}</h1>
         <p>{t("firstPassword")}</p>
-        <DataForm
-          fields={["currentPassword", "newPassword", "confirmPassword"].map(
-            (name) => ({ name, label: name, type: "password", required: true }),
-          )}
-          onSave={async (data) => {
-            if (data.newPassword !== data.confirmPassword)
-              throw new Error(t("mismatch"));
-            await api.post("/auth/password", data);
-            client.clear();
-            useAuth.getState().set(null, null);
-          }}
-          submit="changePassword"
-        />
+        <ChangePasswordForm />
         <Button
           variant="ghost"
           onClick={async () => {
@@ -811,9 +887,7 @@ function ReportExplorer({
   download: (url: string, name: string) => Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
-  const [selection, setSelection] = useState(
-    sources.includes("tasks") ? "tasks" : (sources[0] ?? ""),
-  );
+  const [selection, setSelection] = useState(sources[0] ?? "");
   const source = sources.includes(selection) ? selection : (sources[0] ?? "");
   const [layout, setLayout] = useState<"table" | "cards">("table");
   const [page, setPage] = useState(1);
@@ -821,10 +895,11 @@ function ReportExplorer({
   const report = useQuery<ReportPreview>({
     enabled: !!source,
     queryKey: ["report-preview", source, page],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await api.get("/reports/preview", {
           params: { module: source, page, limit },
+          signal,
         })
       ).data,
   });
@@ -849,23 +924,28 @@ function ReportExplorer({
   const data = report.data;
   return (
     <section className="panel reports-panel">
+      <div className="report-modules" role="group" aria-label={t("modules")}>
+        {sources.map((module) => {
+          const Icon = reportIcons[module];
+          return (
+            <Button
+              key={module}
+              variant={source === module ? "default" : "outline"}
+              aria-pressed={source === module}
+              onClick={() => {
+                setSelection(module);
+                setPage(1);
+                setLayout("table");
+              }}
+            >
+              <Icon size={17} aria-hidden="true" className="shrink-0" />
+              <span>{t(module)}</span>
+            </Button>
+          );
+        })}
+      </div>
       <div className="report-controls">
-        <label>
-          {t("modules")}
-          <select
-            value={source}
-            onChange={(event) => {
-              setSelection(event.target.value);
-              setPage(1);
-            }}
-          >
-            {sources.map((module) => (
-              <option key={module} value={module}>
-                {t(module)}
-              </option>
-            ))}
-          </select>
-        </label>
+        {source && <h2>{t("moduleReport", { module: t(source) })}</h2>}
         <div className="report-exports" role="group" aria-label={t("export")}>
           {[
             ["xlsx", "Excel"],
@@ -922,7 +1002,6 @@ function ReportExplorer({
               ))}
           </dl>
           <div className="report-view-controls">
-            <h2>{t(source)}</h2>
             <div
               className="status-pills"
               role="group"
@@ -942,9 +1021,7 @@ function ReportExplorer({
               </button>
             </div>
           </div>
-          {!data.rows.length ? (
-            <p className="report-feedback">{t("reportNoRecords")}</p>
-          ) : layout === "table" ? (
+          {layout === "table" ? (
             <div
               className="table-scroll report-table"
               tabIndex={0}
@@ -961,6 +1038,13 @@ function ReportExplorer({
                   </tr>
                 </thead>
                 <tbody>
+                  {!data.rows.length && (
+                    <tr>
+                      <td colSpan={data.headers.length}>
+                        {t("reportNoRecords")}
+                      </td>
+                    </tr>
+                  )}
                   {data.rows.map((row, index) => (
                     <tr key={index}>
                       {data.headers.map((column, columnIndex) => (
@@ -985,6 +1069,8 @@ function ReportExplorer({
                 </tbody>
               </table>
             </div>
+          ) : !data.rows.length ? (
+            <p className="report-feedback">{t("reportNoRecords")}</p>
           ) : (
             <div className="report-card-grid">
               {data.rows.map((row, index) => (
@@ -1065,6 +1151,8 @@ function Workspace() {
   const [toast, setToast] = useState("");
   const [review, setReview] = useState("");
   const [editMember, setEditMember] = useState<User | null>(null);
+  const [resetMember, setResetMember] = useState<User | null>(null);
+  const [resetPending, setResetPending] = useState(false);
   const can = (key: string) =>
     key === "settings" || !!user.modules?.includes(key);
   const canModify = (key: string) => !!user.modifyModules?.includes(key);
@@ -1073,9 +1161,17 @@ function Workspace() {
     temporaryPassword: string;
   } | null>(null);
   const sources = [
-    ...(user.modules ?? []).filter((m) => m !== "reports" && m !== "about"),
+    ...[
+      "overview",
+      "tasks",
+      "approvals",
+      "kpis",
+      "departments",
+      "employees",
+      "notifications",
+      "audit",
+    ].filter(can),
     ...(can("kpis") ? ["positions", "personal"] : []),
-    ...(user.role === "ADMIN" ? ["roles"] : []),
   ];
   const manager = user.role !== "EMPLOYEE";
   const admin = user.role === "ADMIN";
@@ -2002,9 +2098,36 @@ function Workspace() {
                               <Badge value={u.role} />
                             </td>
                             <td>
-                              <Badge
-                                value={u.active ? "enabled" : "disabled"}
-                              />
+                              {admin &&
+                              canModify("employees") &&
+                              u.id !== user.id ? (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  title={t(u.active ? "disable" : "enable")}
+                                  aria-label={
+                                    t(u.active ? "disable" : "enable") +
+                                    " · " +
+                                    u.name
+                                  }
+                                  disabled={mutation.isPending}
+                                  onClick={() =>
+                                    mutate(
+                                      "/users/" + u.id,
+                                      { active: !u.active },
+                                      "patch",
+                                    ).catch(() => {})
+                                  }
+                                >
+                                  <Badge
+                                    value={u.active ? "enabled" : "disabled"}
+                                  />
+                                </Button>
+                              ) : (
+                                <Badge
+                                  value={u.active ? "enabled" : "disabled"}
+                                />
+                              )}
                             </td>
                             {canModify("employees") && (
                               <td>
@@ -2024,21 +2147,14 @@ function Workspace() {
                                       size="sm"
                                       onClick={() => setEditMember(u)}
                                     >
-                                      {t("role")}
+                                      {t("editMember")}
                                     </Button>
                                     <Button
                                       variant="outline"
                                       size="sm"
-                                      disabled={mutation.isPending}
-                                      onClick={() =>
-                                        mutate(
-                                          "/users/" + u.id,
-                                          { active: !u.active },
-                                          "patch",
-                                        ).catch(() => {})
-                                      }
+                                      onClick={() => setResetMember(u)}
                                     >
-                                      {t(u.active ? "disable" : "enable")}
+                                      {t("resetPassword")}
                                     </Button>
                                   </>
                                 )}
@@ -2178,8 +2294,10 @@ function Workspace() {
               )}
               {view === "about" && (
                 <section className="panel about-panel">
+                  <p className="about-purpose">{t("aboutPurpose")}</p>
+                  <p>{t("aboutVersion", { version: "0.6" })}</p>
                   <p lang="en">Made By IT Deverloper Thoeun SokHeng</p>
-                  <p lang="en">Version 0.5</p>
+                  <p lang="en">Powered By Neang MengChheang</p>
                   <Button asChild>
                     <a
                       href="https://t.me/+zTqSeiGIY2JjNjdl"
@@ -2222,45 +2340,21 @@ function Workspace() {
                   <fieldset className="settings-choice">
                     <legend>{t("appearance")}</legend>
                     <div>
-                      {[
-                        { key: "lightOption", icon: Sun, value: true },
-                        { key: "darkOption", icon: Moon, value: false },
-                      ].map(({ key, icon: Icon, value }) => (
+                      {themeOptions.map((option) => (
                         <button
-                          key={key}
-                          aria-pressed={theme.light === value}
-                          onClick={() => theme.setLight(value)}
+                          key={option.id}
+                          aria-pressed={theme.choice.id === option.id}
+                          onClick={() => theme.setChoice(option)}
                         >
-                          <Icon size={22} />
-                          {t(key)}
-                          {theme.light === value && <CheckCircle2 size={16} />}
+                          <span className="theme-swatch" data-palette={option.id} aria-hidden="true" />
+                          {t(option.id + "Option")}
+                          {theme.choice.id === option.id && <CheckCircle2 size={16} />}
                         </button>
                       ))}
                     </div>
                   </fieldset>
                   <h2>{t("changePassword")}</h2>
-                  <DataForm
-                    fields={[
-                      {
-                        name: "currentPassword",
-                        label: "currentPassword",
-                        type: "password",
-                        required: true,
-                      },
-                      {
-                        name: "newPassword",
-                        label: "newPassword",
-                        type: "password",
-                        required: true,
-                      },
-                    ]}
-                    onSave={async (data) => {
-                      await api.post("/auth/password", data);
-                      useAuth.getState().set(null, null);
-                      client.clear();
-                    }}
-                    submit="changePassword"
-                  />
+                  <ChangePasswordForm />
                 </section>
               )}
             </>
@@ -2284,6 +2378,40 @@ function Workspace() {
           <RoleEditor />
         </Modal>
       )}
+      {resetMember && (
+        <Modal
+          title={t("resetPassword") + " · " + resetMember.name}
+          onClose={resetPending ? undefined : () => setResetMember(null)}
+        >
+          <DataForm
+            fields={[]}
+            submit="resetPassword"
+            onSave={async () => {
+              setResetPending(true);
+              try {
+                const response = await api.post<{
+                  email: string;
+                  temporaryPassword: string;
+                }>("/users/" + resetMember.id + "/reset-password");
+                setCredential(response.data);
+                setResetMember(null);
+              } finally {
+                setResetPending(false);
+              }
+            }}
+          >
+            <p>{t("resetPasswordConfirm", { email: resetMember.email })}</p>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={resetPending}
+              onClick={() => setResetMember(null)}
+            >
+              {t("cancel")}
+            </Button>
+          </DataForm>
+        </Modal>
+      )}
       {credential && (
         <Modal
           title={t("temporaryPassword")}
@@ -2302,7 +2430,7 @@ function Workspace() {
           title={
             editMember.name +
             " · " +
-            t(admin && editMember.id !== user.id ? "role" : "position")
+            t(admin && editMember.id !== user.id ? "editMember" : "position")
           }
           onClose={() => setEditMember(null)}
         >
@@ -2317,6 +2445,19 @@ function Workspace() {
                     },
                   ]
                 : [
+                    {
+                      name: "name",
+                      label: "name",
+                      initial: editMember.name,
+                      required: true,
+                    },
+                    {
+                      name: "email",
+                      label: "email",
+                      type: "email",
+                      initial: editMember.email,
+                      required: true,
+                    },
                     {
                       name: "position",
                       label: "position",
@@ -2335,17 +2476,36 @@ function Workspace() {
                       name: "departmentId",
                       label: "department",
                       initial: editMember.departmentId ?? "",
-                      required: true,
                       options:
                         departments.data?.map((d) => ({
                           value: d.id,
                           label: d.name,
-                        })) ?? [],
+                        })) ??
+                        (editMember.departmentId && editMember.department
+                          ? [
+                              {
+                                value: editMember.departmentId,
+                                label: editMember.department.name,
+                              },
+                            ]
+                          : []),
                     },
                   ]
             }
             onSave={async (data) => {
-              await mutate("/users/" + editMember.id, data, "patch");
+              const changes = Object.fromEntries(
+                Object.entries(data)
+                  .filter(
+                    ([key, value]) =>
+                      value !== (editMember[key as keyof User] ?? ""),
+                  )
+                  .map(([key, value]) => [
+                    key,
+                    key === "departmentId" && value === "" ? null : value,
+                  ]),
+              );
+              if (Object.keys(changes).length)
+                await mutate("/users/" + editMember.id, changes, "patch");
               setEditMember(null);
             }}
           />
@@ -2373,6 +2533,12 @@ function Workspace() {
               <dd>{department._count.users - department.activeMembers}</dd>
             </div>
           </dl>
+          {can("employees") && (
+            <DepartmentMembers
+              key={department.id}
+              departmentId={department.id}
+            />
+          )}
           {canModify("departments") &&
             (modal === "rename" ? (
               <DataForm

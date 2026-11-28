@@ -214,7 +214,7 @@ router.post("/auth/password", async (req, res) => {
     400,
     "Choose a different password",
   );
-  if (u.mustChangePassword)
+  if (u.mustChangePassword || req.body.confirmPassword !== undefined)
     ensure(
       data.newPassword === req.body.confirmPassword,
       400,
@@ -315,6 +315,7 @@ router.get("/users", c.users);
 router.get("/employees", c.users);
 router.post("/users", roles("ADMIN"), c.addUser);
 router.patch("/users/:id", c.updateUser);
+router.post("/users/:id/reset-password", roles("ADMIN"), c.resetUserPassword);
 router.get("/roles", roles("ADMIN"), async (req, res) =>
   res.json(
     await Promise.all(

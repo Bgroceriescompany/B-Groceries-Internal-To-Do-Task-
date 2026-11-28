@@ -943,7 +943,7 @@ html[lang="km"] .sidebar-nav-btn {
   order: 1;
   flex: 1 0 100%;
   min-width: 0;
-  overflow: auto;
+  flex-wrap: wrap;
   justify-content: flex-start;
 }
 .store-shell .nav-btn {
@@ -989,15 +989,6 @@ html[lang="km"] .sidebar-nav-btn {
 }
 .position-performance td {
   white-space: nowrap;
-}
-@media (min-width: 1650px) {
-  .store-shell .topbar-inner {
-    flex-wrap: nowrap;
-  }
-  .store-shell .topbar-nav {
-    order: 0;
-    flex: 1;
-  }
 }
 @media (max-width: 768px) {
   .store-shell .topbar {
