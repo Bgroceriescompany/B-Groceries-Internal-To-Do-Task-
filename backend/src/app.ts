@@ -1,4 +1,5 @@
 import express from "express";
+import { performanceMonitor } from "./config/performance.js";
 import helmet from "helmet";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -17,6 +18,7 @@ import { openapi } from "./modules/reports/openapi.js";
 export const app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
+app.use(performanceMonitor(logger));
 app.use(helmet());
 app.use(
   cors((req, cb) =>
@@ -26,7 +28,15 @@ app.use(
     }),
   ),
 );
-app.use(pinoHttp({ logger }));
+app.use(
+  pinoHttp({
+    logger,
+    serializers: {
+      req: (req) => ({ id: req.id, method: req.method }),
+      res: (res) => ({ statusCode: res.statusCode }),
+    },
+  }),
+);
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 app.use(
@@ -37,7 +47,7 @@ app.use(
     legacyHeaders: false,
   }),
 );
-app.get("/health", async (req, res) => {
+app.get(["/health", "/api/health"], async (req, res) => {
   try {
     await db.$queryRaw`SELECT 1`;
     res.json({ status: "ok" });
@@ -83,6 +93,15 @@ app.use(((err: any, req: any, res: any, next: any) => {
     return res.status(400).json({ message: "Invalid attachment upload" });
   if (err.type === "entity.parse.failed")
     return res.status(400).json({ message: "Invalid JSON" });
-  logger.error({ err }, "Request failed");
+  logger.error(
+    {
+      errorType: err instanceof Error ? err.name : "Unknown",
+      code:
+        typeof err.code === "string" && /^[A-Z0-9_]{1,20}$/.test(err.code)
+          ? err.code
+          : undefined,
+    },
+    "Request failed",
+  );
   res.status(500).json({ message: "Unexpected server error" });
 }) as express.ErrorRequestHandler);

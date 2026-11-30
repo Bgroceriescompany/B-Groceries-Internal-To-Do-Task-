@@ -1,7 +1,7 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { Request } from "express";
 import { db } from "../config/index.js";
-export const taskScope = (user: Request["user"]): Prisma.TaskWhereInput =>
+export const taskScope = (user: Request["user"]) =>
   user.role === "EMPLOYEE"
     ? { assigneeId: user.id }
     : user.role === "MANAGER"
@@ -10,6 +10,15 @@ export const taskScope = (user: Request["user"]): Prisma.TaskWhereInput =>
             user.departmentId ?? "00000000-0000-0000-0000-000000000000",
         }
       : {};
+// The SQL readers alias Task as t and share the ORM's RBAC decision.
+export function taskScopeSql(user: Request["user"]) {
+  const scope = taskScope(user);
+  if (scope.assigneeId)
+    return Prisma.sql`t."assigneeId" = ${scope.assigneeId}::uuid`;
+  if (scope.departmentId)
+    return Prisma.sql`t."departmentId" = ${scope.departmentId}::uuid`;
+  return Prisma.sql`TRUE`;
+}
 export const taskInclude = {
   assignee: { select: { id: true, name: true, email: true } },
   creator: { select: { id: true, name: true } },

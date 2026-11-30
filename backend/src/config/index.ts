@@ -1,10 +1,15 @@
 import "dotenv/config";
 import { z } from "zod";
 import pino from "pino";
-import { createDatabase } from "./database.js";
+import { DatabaseRouting } from "./read-routing.js";
 import { createOriginPolicy } from "./origins.js";
 export const env = z
   .object({
+    DATABASE_READ_URL: z.string().optional(),
+    READ_REPLICA_ENABLED: z
+      .enum(["true", "false", "1", "0"])
+      .default(process.env.DATABASE_READ_URL ? "true" : "false")
+      .transform((v) => v === "true" || v === "1"),
     DATABASE_URL: z.string().min(1),
     JWT_SECRET: z
       .string()
@@ -19,7 +24,6 @@ export const env = z
     NODE_ENV: z.string().default("development"),
   })
   .parse(process.env);
-export const db = createDatabase(env.DATABASE_URL);
 export const logger = pino({
   level: process.env.NODE_ENV === "test" ? "silent" : "info",
   redact: [
@@ -31,6 +35,14 @@ export const logger = pino({
     "token",
   ],
 });
+export const database = new DatabaseRouting(
+  env.DATABASE_URL,
+  env.DATABASE_READ_URL,
+  env.READ_REPLICA_ENABLED,
+  logger,
+);
+// Existing services, including all transaction and mutation paths, explicitly use the primary.
+export const db = database.primary;
 export const onVercel = process.env.VERCEL === "1";
 export const { origins, isAllowedOrigin } = createOriginPolicy({
   corsOrigins: env.CORS_ORIGINS,

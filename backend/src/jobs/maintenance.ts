@@ -76,7 +76,6 @@ export async function processMaintenance() {
     take: 1000,
   });
   for (const task of recurring) {
-    if (await db.task.findUnique({ where: { parentId: task.id } })) continue;
     const next = await db.$transaction(async (tx) => {
       const dueAt = new Date(
         Math.max(task.dueAt.getTime(), task.completedAt!.getTime()) +
@@ -87,7 +86,8 @@ export async function processMaintenance() {
             task.startAt.getTime() + dueAt.getTime() - task.dueAt.getTime(),
           )
         : null;
-      const next = await tx.task.create({
+      const [next] = await tx.task.createManyAndReturn({
+        skipDuplicates: true,
         data: {
           title: task.title,
           description: task.description,
@@ -106,6 +106,7 @@ export async function processMaintenance() {
           creator: { select: { name: true } },
         },
       });
+      if (!next) return null;
       await tx.taskHistory.create({
         data: {
           taskId: next.id,
@@ -122,6 +123,7 @@ export async function processMaintenance() {
       });
       return next;
     });
+    if (!next) continue;
     await sendTelegramAlert({
       name: next.assignee.name,
       status: "To do",

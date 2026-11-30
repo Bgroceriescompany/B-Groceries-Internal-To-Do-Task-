@@ -1,3 +1,4 @@
+import type { Reader } from "../../config/read-routing.js";
 import { db } from "../../config/index.js";
 import type { Request } from "express";
 import { calculateKpis, type KpiTask } from "../../services/kpis.js";
@@ -9,9 +10,18 @@ export function positionKpis(
   tasks: AssignedTask[],
   people: { id: string; position: string | null }[],
 ) {
+  return groupedPositions(tasks, people, calculateKpis);
+}
+export function groupedPositions<
+  T extends Pick<AssignedTask, "assigneeId" | "assignee">,
+>(
+  tasks: T[],
+  people: { id: string; position: string | null }[],
+  summarize: (tasks: T[]) => ReturnType<typeof calculateKpis>,
+) {
   const groups = new Map<
     string,
-    { position: string | null; ids: Set<string>; tasks: AssignedTask[] }
+    { position: string | null; ids: Set<string>; tasks: T[] }
   >();
   function group(position: string | null) {
     const key = position?.trim().toLowerCase() || "";
@@ -32,11 +42,14 @@ export function positionKpis(
     .map((g) => ({
       position: g.position,
       headcount: g.ids.size,
-      ...calculateKpis(g.tasks),
+      ...summarize(g.tasks),
     }))
     .sort((a, b) => (a.position ?? "￿").localeCompare(b.position ?? "￿"));
 }
-export function visiblePositionRoster(user: Request["user"]) {
+export function visiblePositionRoster(
+  user: Request["user"],
+  reader: Reader = db,
+) {
   const where =
     user.role === "EMPLOYEE"
       ? { id: user.id }
@@ -46,7 +59,7 @@ export function visiblePositionRoster(user: Request["user"]) {
               user.departmentId ?? "00000000-0000-0000-0000-000000000000",
           }
         : {};
-  return db.user.findMany({
+  return reader.user.findMany({
     where: { active: true, ...where },
     select: { id: true, position: true },
   });

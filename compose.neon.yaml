@@ -10,6 +10,8 @@ services:
     command: [sh, -c, 'node scripts/check-neon.mjs && npm run migrate && npm run seed']
   api:
     environment:
+      DATABASE_READ_URL: ${DATABASE_READ_URL:-}
+      READ_REPLICA_ENABLED: ${READ_REPLICA_ENABLED:-false}
       DATABASE_URL: ${NEON_DATABASE_URL:?Set NEON_DATABASE_URL in the root .env}
   worker:
     environment:

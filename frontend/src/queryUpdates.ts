@@ -1,5 +1,18 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryFunctionContext } from "@tanstack/react-query";
 
+// A refetch triggered by a completed mutation must observe that write immediately.
+export function readOptions({
+  signal,
+  client,
+  queryKey,
+}: QueryFunctionContext) {
+  return {
+    signal,
+    headers: client.getQueryState(queryKey)?.isInvalidated
+      ? { "X-Read-Consistency": "primary" }
+      : undefined,
+  };
+}
 const taskQueries = [
   "tasks",
   "task-board",
@@ -8,6 +21,7 @@ const taskQueries = [
   "departments",
   "notifications",
   "report-preview",
+  "audit",
 ];
 function invalidate(client: QueryClient, keys: string[]) {
   return Promise.all(
@@ -27,6 +41,7 @@ export function invalidateForChange(client: QueryClient, url: string) {
       "assignment",
       "departments",
       "stats",
+      "audit",
       "report-preview",
     ]);
   if (url.startsWith("/departments"))
@@ -36,5 +51,5 @@ export function invalidateForChange(client: QueryClient, url: string) {
       "stats",
       "report-preview",
     ]);
-  return invalidate(client, ["roles", "report-preview"]);
+  return invalidate(client, ["roles", "audit", "report-preview"]);
 }

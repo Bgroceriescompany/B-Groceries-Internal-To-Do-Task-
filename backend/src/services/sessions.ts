@@ -1,8 +1,35 @@
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import type { Session, User } from "@prisma/client";
+import { table } from "../config/tables.js";
+import { resolvePermissions } from "../modules/roles/access.js";
+import { Prisma } from "@prisma/client";
+import type { ReadFence } from "../config/read-routing.js";
 import { db, env } from "../config/index.js";
 import { ensure, HttpError } from "../utils/errors.js";
+
+type SessionFields = Pick<
+  Session,
+  "id" | "familyId" | "expiresAt" | "lastActivityAt" | "credentialVersion"
+>;
+export type SessionUser = Pick<
+  User,
+  | "id"
+  | "active"
+  | "credentialVersion"
+  | "idleTimeoutMinutes"
+  | "mustChangePassword"
+  | "departmentId"
+  | "position"
+  | "name"
+  | "role"
+  | "email"
+>;
+export type LiveSession = SessionFields &
+  ReadFence & {
+    user: SessionUser;
+    grants: ReturnType<typeof resolvePermissions>;
+  };
 
 export const sessionLifetimeMs = 8 * 60 * 60 * 1000;
 const claimsInput = z.object({
@@ -38,7 +65,7 @@ export function verifyAccessClaims(token: string) {
   }
 }
 
-export function sessionInfo(session: Session, user: User) {
+export function sessionInfo(session: SessionFields, user: SessionUser) {
   return {
     id: session.familyId,
     idleTimeoutMinutes: user.idleTimeoutMinutes,
@@ -54,10 +81,26 @@ export async function requireLiveSession(
   userId: string,
   version: number,
 ) {
-  const session = await db.session.findFirst({
-    where: { familyId, userId, revokedAt: null, family: { revokedAt: null } },
-    include: { user: true },
-  });
+  const [row] = await db.$queryRaw<
+    (SessionFields &
+      ReadFence & {
+        user: SessionUser;
+        policy: { modules: string[]; modifyModules: string[] } | null;
+      })[]
+  >`
+    SELECT ${env.READ_REPLICA_ENABLED ? Prisma.sql`pg_current_wal_insert_lsn()::text AS "primaryLsn",current_setting('neon.timeline_id',true) AS branch` : Prisma.sql`NULL::text AS "primaryLsn",NULL::text AS branch`}, s.id, s."familyId", s."expiresAt", s."lastActivityAt", s."credentialVersion",
+      json_build_object('id',u.id,'active',u.active,'credentialVersion',u."credentialVersion",
+        'idleTimeoutMinutes',u."idleTimeoutMinutes",'mustChangePassword',u."mustChangePassword",
+        'departmentId',u."departmentId",'position',u.position,'name',u.name,'role',u.role,'email',u.email) AS "user",
+      CASE WHEN p.role IS NOT NULL THEN json_build_object('modules',p.modules,'modifyModules',p."modifyModules") END AS policy
+    FROM ${table("Session")} s JOIN ${table("SessionFamily")} f ON f.id=s."familyId"
+    JOIN ${table("User")} u ON u.id=s."userId" LEFT JOIN ${table("RolePolicy")} p ON p.role=u.role
+    WHERE s."familyId"=${familyId}::uuid AND s."userId"=${userId}::uuid
+      AND s."revokedAt" IS NULL AND f."revokedAt" IS NULL LIMIT 1`;
+  const session: LiveSession | undefined = row && {
+    ...row,
+    grants: resolvePermissions(row.user.role, row.policy),
+  };
   const now = Date.now();
   ensure(
     session &&

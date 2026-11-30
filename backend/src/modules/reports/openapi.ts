@@ -3,6 +3,11 @@ const endpoints = [
   ["post", "/auth/login", "Sign in", "Login"],
   ["post", "/auth/refresh", "Rotate refresh cookie"],
   ["post", "/auth/logout", "Sign out"],
+  [
+    "get",
+    "/health/database",
+    "Administrator database readiness and replica replay lag",
+  ],
   ["get", "/auth/me", "Current user"],
   ["get", "/auth/session", "Current session and inactivity deadline"],
   ["post", "/auth/activity", "Record explicit user activity"],
@@ -14,6 +19,11 @@ const endpoints = [
   ],
   ["post", "/auth/password", "Change password", "Password"],
   ["get", "/tasks", "List scoped tasks"],
+  [
+    "get",
+    "/tasks/board",
+    "Scoped board columns with independent page_STATUS parameters",
+  ],
   ["post", "/tasks", "Assign task", "TaskInput"],
   ["get", "/tasks/{id}", "Task details"],
   ["patch", "/tasks/{id}/status", "Work or review task", "Transition"],
@@ -48,6 +58,7 @@ const endpoints = [
   ["get", "/kpis", "Live KPIs"],
   ["get", "/approvals", "Awaiting review"],
   ["get", "/notifications", "List notifications"],
+  ["get", "/notifications/unread", "Unread notification count"],
   ["patch", "/notifications/{id}/read", "Mark read"],
   ["patch", "/notifications/read-all", "Mark all notifications read"],
   ["get", "/audit", "Audit trail"],
@@ -92,7 +103,20 @@ for (const [method, path, summary, schema] of endpoints) {
         schema: { type: "integer", minimum: 1 },
       })),
     );
-  if (method === "get" && path === "/tasks")
+  if (path === "/tasks/board")
+    for (const stage of [
+      "TODO",
+      "IN_PROGRESS",
+      "IN_REVIEW",
+      "COMPLETED",
+      "REJECTED",
+    ])
+      parameters.push({
+        in: "query",
+        name: "page_" + stage,
+        schema: { type: "integer", minimum: 1 },
+      });
+  if (method === "get" && ["/tasks", "/tasks/board"].includes(path))
     parameters.push(
       {
         in: "query",
@@ -125,6 +149,7 @@ for (const [method, path, summary, schema] of endpoints) {
     method === "get" &&
     [
       "/tasks",
+      "/tasks/board",
       "/users",
       "/employees",
       "/audit",
@@ -253,7 +278,8 @@ export const openapi = {
         properties: {
           confirmPassword: {
             type: "string",
-            description: "Must match the new password when supplied. Required on first login.",
+            description:
+              "Must match the new password when supplied. Required on first login.",
           },
           currentPassword: str,
           newPassword: { type: "string", minLength: 12 },

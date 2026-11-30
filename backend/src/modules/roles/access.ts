@@ -32,10 +32,20 @@ function defaultModify(role: Role) {
   );
 }
 export async function permissions(role: Role) {
+  return resolvePermissions(
+    role,
+    role === "ADMIN"
+      ? null
+      : await db.rolePolicy.findUnique({ where: { role } }),
+  );
+}
+export function resolvePermissions(
+  role: Role,
+  policy: { modules: string[]; modifyModules: string[] } | null,
+) {
   const allowed = available(role);
   if (role === "ADMIN")
     return { modules: allowed, modifyModules: editable(role) };
-  const policy = await db.rolePolicy.findUnique({ where: { role } });
   const visible = policy
     ? allowed.filter((m) => policy.modules.includes(m))
     : allowed;
@@ -47,6 +57,17 @@ export async function permissions(role: Role) {
     ),
   };
 }
-export async function access(role: Role) {
-  return (await permissions(role)).modules;
+export async function allPermissions() {
+  const policies = await db.rolePolicy.findMany();
+  return (["ADMIN", "DIRECTOR", "MANAGER", "EMPLOYEE"] as const).map(
+    (role) => ({
+      role,
+      available: available(role),
+      editable: editable(role),
+      ...resolvePermissions(
+        role,
+        policies.find((row) => row.role === role) ?? null,
+      ),
+    }),
+  );
 }

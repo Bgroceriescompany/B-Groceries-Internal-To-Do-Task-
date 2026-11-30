@@ -1,7 +1,7 @@
 import { Server } from "socket.io";
 import type { Server as HttpServer } from "node:http";
 import { origins } from "../config/index.js";
-import { access } from "../modules/roles/access.js";
+
 import {
   authenticateAccessToken,
   requireLiveSession,
@@ -16,7 +16,7 @@ export function setupSockets(server: HttpServer) {
       );
       if (
         user.mustChangePassword ||
-        !(await access(user.role)).includes("notifications")
+        !session.grants.modules.includes("notifications")
       )
         throw Error();
       socket.data.userId = user.id;

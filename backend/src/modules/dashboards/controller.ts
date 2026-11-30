@@ -1,24 +1,14 @@
+import { database } from "../../config/index.js";
 import type { RequestHandler } from "express";
-import { db } from "../../config/index.js";
-import { taskScope } from "../../repositories/tasks.js";
-import { calculateKpis } from "../../services/kpis.js";
-import { positionKpis, visiblePositionRoster } from "../kpis/positions.js";
+import { dashboardGroups, summarize } from "../kpis/aggregates.js";
+import { groupedPositions, visiblePositionRoster } from "../kpis/positions.js";
 export const dashboard: RequestHandler = async (req, res) => {
-  const [records, people] = await Promise.all([
-    db.task.findMany({
-      where: taskScope(req.user),
-      select: {
-        status: true,
-        weight: true,
-        dueAt: true,
-        completedAt: true,
-        assigneeId: true,
-        department: { select: { name: true } },
-        assignee: { select: { name: true, position: true } },
-      },
-    }),
-    visiblePositionRoster(req.user),
-  ]);
+  const [records, people] = await database.read(req, (reader) =>
+    Promise.all([
+      dashboardGroups(req.user, reader),
+      visiblePositionRoster(req.user, reader),
+    ]),
+  );
   const groups = new Map<string, typeof records>();
   for (const t of records) {
     const list = groups.get(t.department.name) ?? [];
@@ -35,24 +25,27 @@ export const dashboard: RequestHandler = async (req, res) => {
   res.json({
     personal: {
       position: req.authSession.user.position,
-      ...calculateKpis(personal),
+      ...summarize(personal),
     },
-    positions: positionKpis(records, people),
+    positions: groupedPositions(records, people, summarize),
     members: [...members].map(([id, tasks]) => ({
       id,
       name: tasks[0].assignee.name,
       position: tasks[0].assignee.position,
-      ...calculateKpis(tasks),
+      ...summarize(tasks),
     })),
-    ...calculateKpis(records),
+    ...summarize(records),
     departments: [...groups].map(([name, tasks]) => ({
       name,
-      ...calculateKpis(tasks),
+      ...summarize(tasks),
     })),
     statuses: ["TODO", "IN_PROGRESS", "IN_REVIEW", "COMPLETED", "REJECTED"].map(
       (name) => ({
         name,
-        value: records.filter((t) => t.status === name).length,
+        value: records.reduce(
+          (n, t) => n + (t.status === name ? t.count : 0),
+          0,
+        ),
       }),
     ),
   });

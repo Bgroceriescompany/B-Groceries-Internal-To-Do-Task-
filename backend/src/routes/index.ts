@@ -1,10 +1,11 @@
+import { timeAuth } from "../config/performance.js";
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { auth, roles } from "../middleware/auth.js";
 import { loginInput } from "../validators/index.js";
 import { login, hashToken, rotate } from "../services/auth.js";
-import { db, env, isAllowedOrigin } from "../config/index.js";
+import { database, db, env, isAllowedOrigin } from "../config/index.js";
 import { ensure } from "../utils/errors.js";
 import * as c from "../controllers/api.js";
 import { exportReport, previewReport } from "../modules/reports/controller.js";
@@ -15,6 +16,7 @@ import {
 } from "../modules/tasks/uploads.js";
 import {
   permissions,
+  allPermissions,
   available,
   editable,
   modules,
@@ -57,7 +59,7 @@ router.post(
   }),
   async (req, res) => {
     const data = loginInput.parse(req.body);
-    const result = await login(data.email, data.password);
+    const result = await timeAuth(() => login(data.email, data.password));
     res.cookie("refresh", result.refresh, cookieOptions).json({
       user: result.user,
       accessToken: result.accessToken,
@@ -72,7 +74,7 @@ router.post("/auth/refresh", async (req, res) => {
   }
   let result;
   try {
-    result = await rotate(req.cookies.refresh);
+    result = await timeAuth(() => rotate(req.cookies.refresh));
   } catch (err) {
     res.clearCookie("refresh", cookieOptions);
     throw err;
@@ -128,6 +130,20 @@ router.post("/auth/logout", async (req, res) => {
   res.clearCookie("refresh", cookieOptions).json({ ok: true });
 });
 router.use(auth);
+router.get("/health/database", roles("ADMIN"), async (_req, res) => {
+  try {
+    const status = await database.health();
+    res
+      .status(
+        status.primary && ["ready", "disabled"].includes(status.replica)
+          ? 200
+          : 503,
+      )
+      .json(status);
+  } catch {
+    res.status(503).json({ primary: false, replica: "unknown" });
+  }
+});
 router.get("/auth/session", (req, res) =>
   res.json({ session: sessionInfo(req.authSession, req.authSession.user) }),
 );
@@ -193,7 +209,7 @@ router.patch("/auth/session", async (req, res) => {
   });
 });
 router.get("/auth/me", async (req, res) => {
-  res.json(await publicUser(req.authSession.user));
+  res.json(await publicUser(req.authSession.user, req.authSession.grants));
 });
 router.post("/auth/password", async (req, res) => {
   const data = z
@@ -249,7 +265,7 @@ router.post("/auth/password", async (req, res) => {
 router.use(async (req, res, next) => {
   const route = req.path.toLowerCase().replace(/\/+$/, "");
   const key = route.split("/")[1];
-  const grants = await permissions(req.user.role);
+  const grants = req.authSession.grants;
   res.locals.modules = grants.modules;
   const read = ["GET", "HEAD", "OPTIONS"].includes(req.method);
   const granted = read ? grants.modules : grants.modifyModules;
@@ -268,7 +284,9 @@ router.use(async (req, res, next) => {
   )
     needed = ["approvals"];
   if (
-    (key === "tasks" && req.method === "GET" && route !== "/tasks") ||
+    (key === "tasks" &&
+      req.method === "GET" &&
+      !["/tasks", "/tasks/board"].includes(route)) ||
     key === "attachments"
   )
     needed = ["tasks", "approvals"];
@@ -304,6 +322,7 @@ router.get(
 );
 router.get("/tasks", c.listTasks);
 router.post("/tasks", roles("ADMIN", "DIRECTOR", "MANAGER"), upload, c.addTask);
+router.get("/tasks/board", c.taskBoard);
 router.get("/tasks/:id", c.getTask);
 router.patch("/tasks/:id/status", c.changeTask);
 router.post("/tasks/:id/attachments", upload, saveUpload);
@@ -316,19 +335,8 @@ router.get("/employees", c.users);
 router.post("/users", roles("ADMIN"), c.addUser);
 router.patch("/users/:id", c.updateUser);
 router.post("/users/:id/reset-password", roles("ADMIN"), c.resetUserPassword);
-router.get("/roles", roles("ADMIN"), async (req, res) =>
-  res.json(
-    await Promise.all(
-      (["ADMIN", "DIRECTOR", "MANAGER", "EMPLOYEE"] as const).map(
-        async (role) => ({
-          role,
-          available: available(role),
-          editable: editable(role),
-          ...(await permissions(role)),
-        }),
-      ),
-    ),
-  ),
+router.get("/roles", roles("ADMIN"), async (_req, res) =>
+  res.json(await allPermissions()),
 );
 router.put("/roles/:role", roles("ADMIN"), async (req, res) => {
   const role = z
@@ -389,6 +397,13 @@ router.get(
   c.listTasks,
 );
 router.get("/notifications", c.notifications);
+router.get("/notifications/unread", async (req, res) => {
+  res.json({
+    unread: await db.notification.count({
+      where: { userId: req.user.id, read: false },
+    }),
+  });
+});
 router.patch("/notifications/read-all", c.readAllNotifications);
 router.patch("/notifications/:id/read", c.readNotification);
 router.get("/audit", roles("ADMIN", "DIRECTOR"), c.audit);

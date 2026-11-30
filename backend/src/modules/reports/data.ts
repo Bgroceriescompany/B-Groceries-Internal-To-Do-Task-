@@ -1,33 +1,56 @@
 import type { Request } from "express";
-import { db } from "../../config/index.js";
+import { db as primary } from "../../config/index.js";
+import type { Reader } from "../../config/read-routing.js";
+import { taskReportSummary } from "../kpis/aggregates.js";
 import { calculateKpis } from "../../services/kpis.js";
 import { taskScope } from "../../repositories/tasks.js";
 import { positionKpis, visiblePositionRoster } from "../kpis/positions.js";
-import { permissions } from "../roles/access.js";
+import { allPermissions } from "../roles/access.js";
 export async function reportData(
   source: string,
   user: Request["user"],
+  db: Reader = primary,
+  page?: { skip: number; take: number },
 ): Promise<{
   headers: string[];
   values: (string | number)[][];
+  total?: number;
   summary?: ReturnType<typeof calculateKpis>;
 }> {
   const scope = taskScope(user);
+  const bounds = page
+    ? {
+        skip: Math.min(10000, page.skip),
+        take: Math.min(page.take, Math.max(0, 10000 - page.skip)),
+      }
+    : { skip: 0, take: 10000 };
   const departmentId =
     user.departmentId ?? "00000000-0000-0000-0000-000000000000";
   if (source === "employees") {
-    const rows = await db.user.findMany({
-      where:
-        user.role === "EMPLOYEE"
-          ? { id: user.id }
-          : user.role === "MANAGER"
-            ? { departmentId }
-            : {},
-      include: { department: true },
-      orderBy: { name: "asc" },
-      take: 10000,
-    });
+    const where =
+      user.role === "EMPLOYEE"
+        ? { id: user.id }
+        : user.role === "MANAGER"
+          ? { departmentId }
+          : {};
+    const [rows, total] = await Promise.all([
+      db.user.findMany({
+        where,
+        select: {
+          name: true,
+          email: true,
+          role: true,
+          active: true,
+          position: true,
+          department: { select: { name: true } },
+        },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        ...bounds,
+      }),
+      page ? db.user.count({ where, take: 10000 }) : undefined,
+    ]);
     return {
+      total,
       headers: ["Name", "Email", "Department", "Position", "Role", "Active"],
       values: rows.map((r) => [
         r.name,
@@ -44,7 +67,18 @@ export async function reportData(
       where: ["EMPLOYEE", "MANAGER"].includes(user.role)
         ? { id: departmentId }
         : {},
-      include: { _count: { select: { users: true } }, tasks: { where: scope } },
+      include: {
+        _count: { select: { users: true } },
+        tasks: {
+          where: scope,
+          select: {
+            status: true,
+            weight: true,
+            dueAt: true,
+            completedAt: true,
+          },
+        },
+      },
       orderBy: { name: "asc" },
     });
     return {
@@ -76,12 +110,18 @@ export async function reportData(
     };
   }
   if (source === "notifications") {
-    const rows = await db.notification.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 10000,
-    });
+    const [rows, total] = await Promise.all([
+      db.notification.findMany({
+        where: { userId: user.id },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...bounds,
+      }),
+      page
+        ? db.notification.count({ where: { userId: user.id }, take: 10000 })
+        : undefined,
+    ]);
     return {
+      total,
       headers: ["Date", "Message", "Read"],
       values: rows.map((r) => [
         r.createdAt.toISOString(),
@@ -91,12 +131,16 @@ export async function reportData(
     };
   }
   if (source === "audit") {
-    const rows = await db.audit.findMany({
-      include: { actor: { select: { name: true } } },
-      orderBy: { createdAt: "desc" },
-      take: 10000,
-    });
+    const [rows, total] = await Promise.all([
+      db.audit.findMany({
+        include: { actor: { select: { name: true } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...bounds,
+      }),
+      page ? db.audit.count({ take: 10000 }) : undefined,
+    ]);
     return {
+      total,
       headers: ["Date", "Actor", "Action", "Entity"],
       values: rows.map((r) => [
         r.createdAt.toISOString(),
@@ -109,36 +153,35 @@ export async function reportData(
   if (source === "roles")
     return {
       headers: ["Role", "Modules", "Modify"],
-      values: await Promise.all(
-        (["ADMIN", "DIRECTOR", "MANAGER", "EMPLOYEE"] as const).map(
-          async (r) => {
-            const policy = await permissions(r);
-            return [
-              r,
-              policy.modules.join(", "),
-              policy.modifyModules.join(", "),
-            ];
-          },
-        ),
-      ),
+      values: (await allPermissions()).map((p) => [
+        p.role,
+        p.modules.join(", "),
+        p.modifyModules.join(", "),
+      ]),
     };
   if (source === "approvals") {
-    const rows = await db.approval.findMany({
-      where: { task: scope },
-      include: {
-        task: {
-          select: {
-            title: true,
-            department: { select: { name: true } },
-            assignee: { select: { name: true } },
+    const [rows, total] = await Promise.all([
+      db.approval.findMany({
+        where: { task: scope },
+        include: {
+          task: {
+            select: {
+              title: true,
+              department: { select: { name: true } },
+              assignee: { select: { name: true } },
+            },
           },
+          reviewer: { select: { name: true } },
         },
-        reviewer: { select: { name: true } },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 10000,
-    });
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...bounds,
+      }),
+      page
+        ? db.approval.count({ where: { task: scope }, take: 10000 })
+        : undefined,
+    ]);
     return {
+      total,
       headers: [
         "Task",
         "Department",
@@ -159,19 +202,36 @@ export async function reportData(
       ]),
     };
   }
-  const tasks = await db.task.findMany({
-    where:
-      source === "personal" ? { AND: [scope, { assigneeId: user.id }] } : scope,
-    include: {
-      department: true,
-      assignee: { select: { id: true, name: true, position: true } },
-      creator: { select: { name: true } },
-    },
-    orderBy: [{ dueAt: "asc" }, { id: "asc" }],
-    ...(source === "tasks" ? { take: 10000 } : {}),
-  });
+  const [tasks, summary] = await Promise.all([
+    db.task.findMany({
+      where:
+        source === "personal"
+          ? { AND: [scope, { assigneeId: user.id }] }
+          : scope,
+      select: {
+        departmentId: true,
+        assigneeId: true,
+        status: true,
+        weight: true,
+        dueAt: true,
+        completedAt: true,
+        title: source === "tasks",
+        description: source === "tasks",
+        priority: source === "tasks",
+        startAt: source === "tasks",
+        createdAt: source === "tasks",
+        recurrenceDays: source === "tasks",
+        department: { select: { name: true } },
+        assignee: { select: { name: true, position: true } },
+        creator: { select: { name: true } },
+      },
+      orderBy: [{ dueAt: "asc" }, { id: "asc" }],
+      ...(source === "tasks" ? bounds : {}),
+    }),
+    source === "tasks" && page ? taskReportSummary(user, db) : undefined,
+  ]);
   if (source === "positions") {
-    const rows = positionKpis(tasks, await visiblePositionRoster(user));
+    const rows = positionKpis(tasks, await visiblePositionRoster(user, db));
     return {
       summary: calculateKpis(tasks),
       headers: [
@@ -230,7 +290,8 @@ export async function reportData(
   }
   if (source === "tasks")
     return {
-      summary: calculateKpis(tasks),
+      total: summary?.total,
+      summary: summary ?? calculateKpis(tasks),
       headers: [
         "Title",
         "Description",

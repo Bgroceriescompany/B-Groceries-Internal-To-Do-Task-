@@ -1,3 +1,4 @@
+import { database } from "../../config/index.js";
 import { reportData } from "./data.js";
 import { reportTitles, reportCsv } from "./export-format.js";
 import { ensure } from "../../utils/errors.js";
@@ -39,15 +40,29 @@ function reportSource(
   return source;
 }
 
+function loadReport(
+  req: Request,
+  source: ReturnType<typeof reportSource>,
+  page?: { skip: number; take: number },
+) {
+  if (["employees", "notifications", "roles", "approvals"].includes(source))
+    return reportData(source, req.user, database.primary, page);
+  return database.read(req, (reader) =>
+    reportData(source, req.user, reader, page),
+  );
+}
 export const previewReport: RequestHandler = async (req, res) => {
   const source = reportSource(req.query.module, req.user, res.locals.modules);
   const { page, limit } = pageInput.parse(req.query);
-  const { headers, values, summary } = await reportData(source, req.user);
   const start = (page - 1) * limit;
+  const { headers, values, summary, total } = await loadReport(req, source, {
+    skip: start,
+    take: limit,
+  });
   res.json({
     headers,
-    rows: values.slice(start, start + limit),
-    total: values.length,
+    rows: total === undefined ? values.slice(start, start + limit) : values,
+    total: total ?? values.length,
     summary,
   });
 };
@@ -55,7 +70,7 @@ export const previewReport: RequestHandler = async (req, res) => {
 export const exportReport: RequestHandler = async (req, res) => {
   const format = z.enum(["csv", "xlsx", "pdf"]).parse(req.params.format);
   const source = reportSource(req.query.module, req.user, res.locals.modules);
-  const report = await reportData(source, req.user);
+  const report = await loadReport(req, source);
   const title = reportTitles[source];
   res.setHeader(
     "Content-Disposition",

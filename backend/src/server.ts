@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { app } from "./app.js";
-import { db, env, logger } from "./config/index.js";
+import { database, env, logger } from "./config/index.js";
 import { processDueReminders } from "./jobs/maintenance.js";
 import { setupSockets, io } from "./sockets/index.js";
 const server = createServer(app);
@@ -23,7 +23,7 @@ for (const signal of ["SIGINT", "SIGTERM"])
     io?.close();
     server.close(() => {
       void Promise.resolve(reminderJob)
-        .then(() => db.$disconnect())
+        .then(() => database.disconnect())
         .then(() => process.exit(0));
     });
     setTimeout(() => process.exit(1), 10000).unref();

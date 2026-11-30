@@ -1,31 +1,32 @@
 import type { RequestHandler } from "express";
 import { z } from "zod";
-import { db } from "../../config/index.js";
-import { taskScope } from "../../repositories/tasks.js";
-import { calculateKpis } from "../../services/kpis.js";
+import { db, database } from "../../config/index.js";
+import { departmentGroups, summarize } from "../kpis/aggregates.js";
 import { ensure } from "../../utils/errors.js";
 const id = (value: unknown) => z.string().uuid().parse(value);
 export const departments: RequestHandler = async (req, res) => {
-  const rows = await db.department.findMany({
-    where:
-      req.user.role === "MANAGER" || req.user.role === "EMPLOYEE"
-        ? {
-            id: req.user.departmentId ?? "00000000-0000-0000-0000-000000000000",
-          }
-        : {},
-    orderBy: { name: "asc" },
-    include: {
-      tasks: {
-        where: taskScope(req.user),
-        select: { status: true, dueAt: true, completedAt: true, weight: true },
-      },
-    },
-  });
-  const counts = await db.user.groupBy({
-    by: ["departmentId", "active"],
-    where: { departmentId: { in: rows.map((r) => r.id) } },
-    _count: true,
-  });
+  const scoped = req.user.role === "MANAGER" || req.user.role === "EMPLOYEE";
+  const id = req.user.departmentId ?? "00000000-0000-0000-0000-000000000000";
+  const [rows, groups, counts] = await database.read(req, (reader) =>
+    Promise.all([
+      reader.department.findMany({
+        where: scoped ? { id } : {},
+        orderBy: { name: "asc" },
+      }),
+      departmentGroups(req.user, reader),
+      reader.user.groupBy({
+        by: ["departmentId", "active"],
+        where: scoped ? { departmentId: id } : {},
+        _count: true,
+      }),
+    ]),
+  );
+  const byDepartment = new Map<string, typeof groups>();
+  for (const group of groups) {
+    const entries = byDepartment.get(group.departmentId) ?? [];
+    entries.push(group);
+    byDepartment.set(group.departmentId, entries);
+  }
   const active = new Map(
     counts.filter((r) => r.active).map((r) => [r.departmentId, r._count]),
   );
@@ -33,15 +34,18 @@ export const departments: RequestHandler = async (req, res) => {
     counts.filter((r) => !r.active).map((r) => [r.departmentId, r._count]),
   );
   res.json(
-    rows.map(({ tasks, ...row }) => ({
-      ...row,
-      activeMembers: active.get(row.id) ?? 0,
-      _count: {
-        users: (active.get(row.id) ?? 0) + (inactive.get(row.id) ?? 0),
-        tasks: tasks.length,
-      },
-      performance: calculateKpis(tasks),
-    })),
+    rows.map((row) => {
+      const performance = summarize(byDepartment.get(row.id) ?? []);
+      return {
+        ...row,
+        activeMembers: active.get(row.id) ?? 0,
+        _count: {
+          users: (active.get(row.id) ?? 0) + (inactive.get(row.id) ?? 0),
+          tasks: performance.total,
+        },
+        performance,
+      };
+    }),
   );
 };
 export const renameDepartment: RequestHandler = async (req, res) => {

@@ -47,11 +47,16 @@ export const useAuth = create<Auth>((set) => ({
     set((state) => (state.session?.id === session.id ? { session } : {})),
 }));
 export const api = axios.create({ baseURL: "/api", withCredentials: true });
-api.interceptors.request.use((c) => {
-  const token = useAuth.getState().token;
-  if (token) c.headers.Authorization = "Bearer " + token;
-  return c;
-});
+api.interceptors.request.use(
+  (c) => {
+    const { token, session } = useAuth.getState();
+    Object.assign(c, { requestSessionId: session?.id });
+    if (token) c.headers.Authorization = "Bearer " + token;
+    return c;
+  },
+  undefined,
+  { synchronous: true },
+);
 let pending: Promise<void> | null = null;
 export async function restore() {
   if (!pending) {
@@ -114,12 +119,21 @@ api.interceptors.response.use(
       e.response?.status === 401 &&
       c &&
       !c._retry &&
+      !c.signal?.aborted &&
+      c.requestSessionId &&
+      c.requestSessionId === useAuth.getState().session?.id &&
       !["/auth/login", "/auth/refresh", "/auth/logout"].includes(c.url) &&
       useAuth.getState().token
     ) {
       c._retry = true;
-      await restore();
-      if (useAuth.getState().token) return api(c);
+      if (c.headers.Authorization === "Bearer " + useAuth.getState().token)
+        await restore();
+      if (
+        !c.signal?.aborted &&
+        useAuth.getState().token &&
+        c.requestSessionId === useAuth.getState().session?.id
+      )
+        return api(c);
     }
     return Promise.reject(e);
   },

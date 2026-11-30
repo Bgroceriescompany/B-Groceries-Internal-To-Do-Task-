@@ -5,11 +5,7 @@ import path from "node:path";
 import type { RequestHandler } from "express";
 import { z } from "zod";
 import { db, onVercel } from "../../config/index.js";
-import {
-  createTaskAttachment,
-  taskRepository,
-  taskScope,
-} from "../../repositories/tasks.js";
+import { createTaskAttachment, taskScope } from "../../repositories/tasks.js";
 import { ensure, HttpError } from "../../utils/errors.js";
 export const attachmentLimitMb = onVercel ? 4 : 10;
 const attachmentGuidance = `Upload a PDF, PNG, or JPEG up to ${attachmentLimitMb} MB`;
@@ -45,10 +41,15 @@ export function validatedAttachment(f: Express.Multer.File) {
   };
 }
 export const saveUpload: RequestHandler = async (req, res) => {
-  const task = await taskRepository.find(
-    z.string().uuid().parse(req.params.id),
-    req.user,
-  );
+  const task = await db.task.findFirst({
+    where: {
+      AND: [
+        { id: z.string().uuid().parse(req.params.id) },
+        taskScope(req.user),
+      ],
+    },
+    select: { id: true },
+  });
   ensure(task, 404, "Task not found");
   const f = req.file;
   ensure(f, 400, attachmentGuidance);

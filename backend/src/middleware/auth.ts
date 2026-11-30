@@ -1,11 +1,14 @@
 import type { RequestHandler } from "express";
+import { timeAuth } from "../config/performance.js";
 import { HttpError } from "../utils/errors.js";
 import { authenticateAccessToken } from "../services/sessions.js";
 export const auth: RequestHandler = async (req, res, next) => {
   try {
     const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
     if (!token) throw new HttpError(401, "Please sign in again");
-    const { user, session } = await authenticateAccessToken(token);
+    const { user, session } = await timeAuth(() =>
+      authenticateAccessToken(token),
+    );
     req.authSession = session;
     if (
       user.mustChangePassword &&

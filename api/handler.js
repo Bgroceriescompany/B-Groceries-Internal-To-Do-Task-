@@ -1,4 +1,8 @@
+let firstInvocation = true;
 module.exports = async (req, res) => {
+  req.functionEntryAt = performance.now();
+  req.firstInvocation = firstInvocation;
+  firstInvocation = false;
   // This is the Vercel-only entry point, even if system env exposure is disabled.
   process.env.VERCEL = "1";
   const url = new URL(req.url, "http://localhost");

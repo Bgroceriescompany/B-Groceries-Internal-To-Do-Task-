@@ -1,6 +1,6 @@
 import { Queue, Worker } from "bullmq";
 import { processMaintenance } from "./maintenance.js";
-import { db, env, logger } from "../config/index.js";
+import { database, env, logger } from "../config/index.js";
 const url = new URL(env.REDIS_URL);
 const connection = {
   host: url.hostname,
@@ -34,6 +34,6 @@ for (const sig of ["SIGINT", "SIGTERM"])
   process.on(sig, async () => {
     await worker.close();
     await queue.close();
-    await db.$disconnect();
+    await database.disconnect();
     process.exit(0);
   });

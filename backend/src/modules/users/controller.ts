@@ -42,7 +42,7 @@ export const users: RequestHandler = async (req, res) => {
     ...(req.user.role === "EMPLOYEE" ? { id: req.user.id } : {}),
     name: { contains: q.search, mode: "insensitive" as const },
   };
-  const [items, total] = await db.$transaction([
+  const [items, total] = await Promise.all([
     db.user.findMany({
       where,
       select: {

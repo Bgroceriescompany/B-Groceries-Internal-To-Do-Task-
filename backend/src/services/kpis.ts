@@ -17,14 +17,31 @@ export function calculateKpis(tasks: readonly KpiTask[]) {
     } else if (task.dueAt < now) overdue++;
     if (task.status === "IN_REVIEW") inReview++;
   }
-  return {
-    total: tasks.length,
+  return kpiRates(
+    tasks.length,
     completed,
     inReview,
     overdue,
-    completionRate: tasks.length
-      ? Math.round((completed / tasks.length) * 100)
-      : 0,
+    onTime,
+    totalWeight,
+    completedWeight,
+  );
+}
+export function kpiRates(
+  total: number,
+  completed: number,
+  inReview: number,
+  overdue: number,
+  onTime: number,
+  totalWeight: number,
+  completedWeight: number,
+) {
+  return {
+    total,
+    completed,
+    inReview,
+    overdue,
+    completionRate: total ? Math.round((completed / total) * 100) : 0,
     onTimeRate: completed ? Math.round((onTime / completed) * 100) : 0,
     weightedScore: totalWeight
       ? Math.round((completedWeight / totalWeight) * 100)

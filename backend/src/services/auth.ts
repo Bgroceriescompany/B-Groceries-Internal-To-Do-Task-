@@ -14,9 +14,12 @@ import {
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 import { permissions } from "../modules/roles/access.js";
-export const publicUser = async (u: User) => ({
+export const publicUser = async (
+  u: import("./sessions.js").SessionUser,
+  grants?: Awaited<ReturnType<typeof permissions>>,
+) => ({
   id: u.id,
-  ...(await permissions(u.role)),
+  ...(grants ?? (await permissions(u.role))),
   mustChangePassword: u.mustChangePassword,
   email: u.email,
   name: u.name,

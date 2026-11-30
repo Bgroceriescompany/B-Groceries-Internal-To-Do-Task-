@@ -1,5 +1,6 @@
 export {
   listTasks,
+  taskBoard,
   getTask,
   addTask,
   changeTask,

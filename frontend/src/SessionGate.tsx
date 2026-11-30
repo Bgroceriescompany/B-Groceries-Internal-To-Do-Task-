@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LoaderCircle } from "lucide-react";
+import axios from "axios";
 import { restore, useAuth } from "./api";
 import { useIdleSession } from "./useIdleSession";
 import Login from "./Login";
@@ -13,20 +14,52 @@ const loading = (
   </div>
 );
 export default function SessionGate() {
-  useIdleSession();
-  const client = useQueryClient();
-  const user = useAuth((state) => state.user);
+  const scope = useAuth((s) =>
+    JSON.stringify([
+      s.session?.id,
+      s.user?.id,
+      s.user?.departmentId,
+      s.user?.role,
+      s.user?.mustChangePassword,
+      s.user?.modules,
+      s.user?.modifyModules,
+    ]),
+  );
   const [ready, setReady] = useState(false);
   useEffect(() => {
     restore().finally(() => setReady(true));
   }, []);
-  useEffect(() => {
-    if (!user) {
-      void client.cancelQueries();
-      client.clear();
-    }
-  }, [user, client]);
   if (!ready) return loading;
+  return <ScopedSession key={scope} />;
+}
+function ScopedSession() {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: (failures, error) =>
+              failures < 1 &&
+              !axios.isCancel(error) &&
+              (!axios.isAxiosError(error) ||
+                !error.response ||
+                error.response.status >= 500),
+            staleTime: 15000,
+            refetchOnWindowFocus: true,
+          },
+        },
+      }),
+  );
+  useEffect(() => () => client.clear(), [client]);
+  return (
+    <QueryClientProvider client={client}>
+      <SessionView />
+    </QueryClientProvider>
+  );
+}
+function SessionView() {
+  useIdleSession();
+  const user = useAuth((s) => s.user);
   return user ? (
     <Suspense fallback={loading}>
       <Workspace />

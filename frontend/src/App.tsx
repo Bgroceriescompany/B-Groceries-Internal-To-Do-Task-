@@ -46,7 +46,11 @@ import {
   ChevronRight,
 } from "lucide-react";
 import DashboardClock from "./components/DashboardClock";
-import { invalidateForChange, invalidateTaskData } from "./queryUpdates";
+import {
+  invalidateForChange,
+  invalidateTaskData,
+  readOptions,
+} from "./queryUpdates";
 import { useDebouncedValue } from "./useDebouncedValue";
 import { Button } from "./components/ui/button";
 import {
@@ -65,6 +69,9 @@ import {
   themeOptions,
   ThemeToggle,
 } from "./components/Account";
+import { Badge, Pagination } from "./components/ListControls";
+const ReportExplorer = lazy(() => import("./components/ReportExplorer"));
+const TaskBoard = lazy(() => import("./components/TaskBoard"));
 const DashboardCharts = lazy(() => import("./components/DashboardCharts"));
 const attachmentTypes = "application/pdf,image/png,image/jpeg";
 const attachmentLimitMb =
@@ -157,10 +164,6 @@ function Empty() {
       <p>{t("emptyTasks")}</p>
     </div>
   );
-}
-function Badge({ value }: { value: string }) {
-  const { t } = useTranslation();
-  return <span className={"badge " + value.toLowerCase()}>{t(value)}</span>;
 }
 function DepartmentMembers({ departmentId }: { departmentId: string }) {
   const { t } = useTranslation();
@@ -324,91 +327,6 @@ function TaskAttachments({
     </>
   );
 }
-function TaskColumn({
-  status,
-  period,
-  overdue,
-  search,
-  sort,
-  onSelect,
-}: {
-  status: string;
-  period: string;
-  overdue: boolean;
-  search: string;
-  sort: string;
-  onSelect: (id: string) => void;
-}) {
-  const { t, i18n } = useTranslation();
-  const [page, setPage] = useState(1);
-  const limit = 10;
-  const query = useQuery<{ items: Task[]; total: number }>({
-    queryKey: ["task-board", status, period, overdue, search, sort, page],
-    refetchInterval: period === "week" ? 60000 : false,
-    queryFn: async ({ signal }) =>
-      (
-        await api.get("/tasks", {
-          signal,
-          params: {
-            status,
-            period,
-            overdue: overdue ? 1 : undefined,
-            search,
-            sort,
-            page,
-            limit,
-          },
-        })
-      ).data,
-  });
-  const total = query.data?.total ?? 0;
-  useEffect(() => {
-    if (query.data && page > Math.max(1, Math.ceil(total / limit)))
-      setPage(Math.max(1, Math.ceil(total / limit)));
-  }, [page, total, query.data]);
-  return (
-    <section className="task-column">
-      <h3>
-        <Badge value={status} />
-        <span>{query.data && total}</span>
-      </h3>
-      {query.isLoading && <p>{t("loading")}</p>}
-      {query.isError && (
-        <Button size="sm" variant="outline" onClick={() => query.refetch()}>
-          {t("retry")}
-        </Button>
-      )}
-      {query.data?.items.length === 0 && <p>{t("noTasksInStage")}</p>}
-      {query.data?.items.map((task) => (
-        <button
-          className="board-task"
-          key={task.id}
-          onClick={() => onSelect(task.id)}
-        >
-          <strong>{task.title}</strong>
-          <small>
-            {task.assignee.name} · {task.department.name}
-          </small>
-          <small>
-            {t("assignedByName", { name: task.creator?.name ?? "—" })}
-          </small>
-          <span>
-            <Badge value={task.priority} />
-            <time dateTime={task.dueAt}>
-              {new Date(task.dueAt).toLocaleDateString(
-                i18n.language === "km" ? "km-KH" : "en-GB",
-                { day: "numeric", month: "short" },
-              )}
-            </time>
-          </span>
-        </button>
-      ))}
-      {total > limit && (
-        <Pagination page={page} total={total} limit={limit} set={setPage} />
-      )}
-    </section>
-  );
-}
 function TaskTable({
   tasks,
   onSelect,
@@ -480,47 +398,6 @@ function TaskTable({
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-function Pagination({
-  page,
-  total,
-  limit,
-  set,
-}: {
-  page: number;
-  total: number;
-  limit: number;
-  set: (v: number) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="pagination">
-      <span>
-        {t("page")} {page} {t("of")} {Math.max(1, Math.ceil(total / limit))} ·{" "}
-        {total}
-      </span>
-      <div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={page <= 1}
-          onClick={() => set(page - 1)}
-          aria-label={t("previous")}
-        >
-          <ChevronLeft size={16} />
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={page * limit >= total}
-          onClick={() => set(page + 1)}
-          aria-label={t("next")}
-        >
-          <ChevronRight size={16} />
-        </Button>
-      </div>
     </div>
   );
 }
@@ -646,7 +523,7 @@ function RoleEditor() {
     }[]
   >({
     queryKey: ["roles"],
-    queryFn: async () => (await api.get("/roles")).data,
+    queryFn: async ({ signal }) => (await api.get("/roles", { signal })).data,
   });
   const [role, setRole] = useState("EMPLOYEE");
   const [draft, setDraft] = useState<{
@@ -822,287 +699,6 @@ function PositionPerformance({
     </section>
   );
 }
-const reportSummary = [
-  ["total", "totalTasks"],
-  ["completed", "completed"],
-  ["inReview", "inReview"],
-  ["overdue", "overdue"],
-  ["completionRate", "completionRate"],
-  ["onTimeRate", "onTimeRate"],
-  ["weightedScore", "weightedScore"],
-] as const;
-const reportHeaders: Record<string, string> = {
-  Title: "title",
-  Description: "description",
-  Name: "name",
-  Department: "department",
-  Assignee: "assignee",
-  Position: "position",
-  "Assigned by": "assignedBy",
-  Status: "status",
-  Priority: "priority",
-  "Start date": "startDate",
-  "Due date": "due",
-  "Completed on": "completedOn",
-  "Created on": "reportCreatedOn",
-  Date: "reportDate",
-  Weight: "weight",
-  "Repeat (days)": "reportRepeatDays",
-  People: "employees",
-  Members: "employees",
-  Assigned: "totalTasks",
-  Total: "totalTasks",
-  Tasks: "tasks",
-  Approved: "completed",
-  "In review": "IN_REVIEW",
-  Overdue: "overdue",
-  "Completion %": "completionRate",
-  "On time %": "onTimeRate",
-  "Weighted score %": "weightedScore",
-  Email: "email",
-  Role: "role",
-  Active: "active",
-  Reviewer: "reportReviewer",
-  Decision: "reportDecision",
-  Comment: "comment",
-  Message: "reportMessage",
-  Read: "read",
-  Actor: "name",
-  Action: "reportAction",
-  Entity: "reportEntity",
-  Modules: "modules",
-  Modify: "modifyAccess",
-};
-type ReportPreview = {
-  headers: string[];
-  rows: (string | number)[][];
-  total: number;
-  summary?: Record<(typeof reportSummary)[number][0], number>;
-};
-function ReportExplorer({
-  sources,
-  download,
-}: {
-  sources: string[];
-  download: (url: string, name: string) => Promise<void>;
-}) {
-  const { t, i18n } = useTranslation();
-  const [selection, setSelection] = useState(sources[0] ?? "");
-  const source = sources.includes(selection) ? selection : (sources[0] ?? "");
-  const [layout, setLayout] = useState<"table" | "cards">("table");
-  const [page, setPage] = useState(1);
-  const limit = 20;
-  const report = useQuery<ReportPreview>({
-    enabled: !!source,
-    queryKey: ["report-preview", source, page],
-    queryFn: async ({ signal }) =>
-      (
-        await api.get("/reports/preview", {
-          params: { module: source, page, limit },
-          signal,
-        })
-      ).data,
-  });
-  const headerLabel = (header: string) =>
-    t(reportHeaders[header] ?? header, { defaultValue: header });
-  const formatCell = (header: string, value: string | number) => {
-    if (value === "") return "—";
-    if (["Status", "Priority", "Decision", "Role"].includes(header))
-      return <Badge value={String(value)} />;
-    if (header === "Read") return t(value === "true" ? "read" : "unread");
-    if (
-      ["Date", "Start date", "Due date", "Completed on", "Created on"].includes(
-        header,
-      )
-    ) {
-      return new Date(value).toLocaleString(
-        i18n.language === "km" ? "km-KH" : "en-GB",
-      );
-    }
-    return header.endsWith("%") ? value + "%" : value;
-  };
-  const data = report.data;
-  return (
-    <section className="panel reports-panel">
-      <div className="report-modules" role="group" aria-label={t("modules")}>
-        {sources.map((module) => {
-          const Icon = reportIcons[module];
-          return (
-            <Button
-              key={module}
-              variant={source === module ? "default" : "outline"}
-              aria-pressed={source === module}
-              onClick={() => {
-                setSelection(module);
-                setPage(1);
-                setLayout("table");
-              }}
-            >
-              <Icon size={17} aria-hidden="true" className="shrink-0" />
-              <span>{t(module)}</span>
-            </Button>
-          );
-        })}
-      </div>
-      <div className="report-controls">
-        {source && <h2>{t("moduleReport", { module: t(source) })}</h2>}
-        <div className="report-exports" role="group" aria-label={t("export")}>
-          {[
-            ["xlsx", "Excel"],
-            ["csv", "CSV"],
-            ["pdf", "PDF"],
-          ].map(([format, label]) => (
-            <Button
-              key={format}
-              size="sm"
-              variant="outline"
-              disabled={!source}
-              aria-label={`${t("export")} ${label}`}
-              onClick={() =>
-                download(
-                  `/reports/${format}?module=${source}`,
-                  `bgroceries-${source}.${format}`,
-                )
-              }
-            >
-              <Download size={16} /> {label}
-            </Button>
-          ))}
-        </div>
-      </div>
-      {report.isError ? (
-        <div className="report-feedback">
-          <p role="alert">{t("accessError")}</p>
-          <Button size="sm" variant="outline" onClick={() => report.refetch()}>
-            {t("retry")}
-          </Button>
-        </div>
-      ) : report.isLoading ? (
-        <p className="report-feedback" role="status">
-          {t("loading")}
-        </p>
-      ) : data ? (
-        <>
-          <dl className="report-summary">
-            {source !== "tasks" && (
-              <div>
-                <dt>{t("reportRecords")}</dt>
-                <dd>{data.total}</dd>
-              </div>
-            )}
-            {data.summary &&
-              reportSummary.map(([key, label]) => (
-                <div key={key}>
-                  <dt>{t(label)}</dt>
-                  <dd>
-                    {data.summary?.[key]}
-                    {key.endsWith("Rate") || key === "weightedScore" ? "%" : ""}
-                  </dd>
-                </div>
-              ))}
-          </dl>
-          <div className="report-view-controls">
-            <div
-              className="status-pills"
-              role="group"
-              aria-label={t("reportView")}
-            >
-              <button
-                aria-pressed={layout === "table"}
-                onClick={() => setLayout("table")}
-              >
-                <List size={16} /> {t("reportTable")}
-              </button>
-              <button
-                aria-pressed={layout === "cards"}
-                onClick={() => setLayout("cards")}
-              >
-                <LayoutDashboard size={16} /> {t("reportCards")}
-              </button>
-            </div>
-          </div>
-          {layout === "table" ? (
-            <div
-              className="table-scroll report-table"
-              tabIndex={0}
-              aria-label={t("reportTable")}
-            >
-              <table>
-                <thead>
-                  <tr>
-                    {data.headers.map((column) => (
-                      <th key={column} scope="col">
-                        {headerLabel(column)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {!data.rows.length && (
-                    <tr>
-                      <td colSpan={data.headers.length}>
-                        {t("reportNoRecords")}
-                      </td>
-                    </tr>
-                  )}
-                  {data.rows.map((row, index) => (
-                    <tr key={index}>
-                      {data.headers.map((column, columnIndex) => (
-                        <td
-                          key={column}
-                          className={
-                            [
-                              "Description",
-                              "Comment",
-                              "Message",
-                              "Title",
-                            ].includes(column)
-                              ? "report-long-cell"
-                              : undefined
-                          }
-                        >
-                          {formatCell(column, row[columnIndex])}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : !data.rows.length ? (
-            <p className="report-feedback">{t("reportNoRecords")}</p>
-          ) : (
-            <div className="report-card-grid">
-              {data.rows.map((row, index) => (
-                <article className="report-record" key={index}>
-                  <h3>{formatCell(data.headers[0], row[0])}</h3>
-                  <dl>
-                    {data.headers.slice(1).map((column, columnIndex) => (
-                      <div key={column}>
-                        <dt>{headerLabel(column)}</dt>
-                        <dd>{formatCell(column, row[columnIndex + 1])}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </article>
-              ))}
-            </div>
-          )}
-          {data.total > limit && (
-            <Pagination
-              page={page}
-              total={data.total}
-              limit={limit}
-              set={setPage}
-            />
-          )}
-        </>
-      ) : (
-        <p className="report-feedback">{t("reportNoRecords")}</p>
-      )}
-    </section>
-  );
-}
 function Workspace() {
   const theme = useThemePreference();
   const [taskLayout, setTaskLayout] = useState(() =>
@@ -1206,9 +802,15 @@ function Workspace() {
   }, [token, client, t]);
   const stats = useQuery({
     queryKey: ["stats"],
+    staleTime: 30000,
     enabled: ["overview", "kpis"].includes(view),
-    queryFn: async () =>
-      (await api.get(view === "kpis" ? "/kpis" : "/dashboards")).data,
+    queryFn: async (ctx) =>
+      (
+        await api.get(
+          view === "kpis" ? "/kpis" : "/dashboards",
+          readOptions(ctx),
+        )
+      ).data,
     refetchInterval: 60000,
   });
   const departments = useQuery<
@@ -1222,15 +824,18 @@ function Workspace() {
   >({
     queryKey: ["departments"],
     enabled: view === "departments" || (view === "employees" && admin),
-    queryFn: async () => (await api.get("/departments")).data,
+    staleTime: 60000,
+    queryFn: async (ctx) =>
+      (await api.get("/departments", readOptions(ctx))).data,
   });
   const department = departments.data?.find((d) => d.id === departmentId);
   const members = useQuery<{ items: User[]; total: number }>({
     enabled: view === "employees",
     queryKey: ["users", view === "employees" ? page : 1],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await api.get("/users", {
+          signal,
           params: {
             limit: view === "employees" ? 20 : 100,
             page: view === "employees" ? page : 1,
@@ -1242,8 +847,10 @@ function Workspace() {
     { id: string; name: string; users: { id: string; name: string }[] }[]
   >({
     queryKey: ["assignment"],
+    staleTime: 60000,
     enabled: modal === "task",
-    queryFn: async () => (await api.get("/assignment")).data,
+    queryFn: async ({ signal }) =>
+      (await api.get("/assignment", { signal })).data,
   });
   const tasks = useQuery<{ items: Task[]; total: number }>({
     queryKey: [
@@ -1257,10 +864,10 @@ function Workspace() {
       view === "tasks" ? period : "all",
     ],
     refetchInterval: view === "tasks" && period === "week" ? 60000 : false,
-    queryFn: async ({ signal }) =>
+    queryFn: async (ctx) =>
       (
         await api.get(view === "approvals" ? "/approvals" : "/tasks", {
-          signal,
+          ...readOptions(ctx),
           params: {
             page: view === "overview" ? 1 : page,
             limit: view === "overview" ? 5 : 20,
@@ -1298,11 +905,12 @@ function Workspace() {
     total: number;
     unread: number;
   }>({
-    enabled: can("notifications"),
+    enabled: can("notifications") && view === "notifications",
     queryKey: ["notifications", view === "notifications" ? page : 1],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await api.get("/notifications", {
+          signal,
           params: {
             includeCounts: 1,
             limit: 20,
@@ -1313,14 +921,26 @@ function Workspace() {
     refetchInterval:
       import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ? 15000 : 30000,
   });
+  const unread = useQuery({
+    queryKey: ["notifications", "unread"],
+    enabled: can("notifications") && view !== "notifications",
+    queryFn: async ({ signal }) =>
+      (await api.get<{ unread: number }>("/notifications/unread", { signal }))
+        .data.unread,
+    refetchInterval:
+      import.meta.env.VITE_VERCEL_DEPLOYMENT === "1" ? 15000 : 30000,
+  });
   const audit = useQuery<any>({
     queryKey: ["audit", page],
-    queryFn: async () => (await api.get("/audit", { params: { page } })).data,
+    staleTime: 30000,
+    queryFn: async (ctx) =>
+      (await api.get("/audit", { ...readOptions(ctx), params: { page } })).data,
     enabled: view === "audit" && executive,
   });
   const detail = useQuery<Task>({
     queryKey: ["task", selected],
-    queryFn: async () => (await api.get("/tasks/" + selected)).data,
+    queryFn: async ({ signal }) =>
+      (await api.get("/tasks/" + selected, { signal })).data,
     enabled: !!selected,
   });
   const mutation = useMutation({
@@ -1339,8 +959,9 @@ function Workspace() {
           Task,
           "status" | "completedAt"
         >;
-        client.setQueryData<Task>(["task", selected], (current) =>
-          current && { ...current, status, completedAt },
+        client.setQueryData<Task>(
+          ["task", selected],
+          (current) => current && { ...current, status, completedAt },
         );
       }
       void invalidateForChange(client, url);
@@ -1430,7 +1051,9 @@ function Workspace() {
                 : undefined;
   const task = detail.data;
   const sideMode = sidebar && !mobile;
-  const hasUnread = (notifications.data?.unread ?? 0) > 0;
+  const hasUnread =
+    ((view === "notifications" ? notifications.data?.unread : unread.data) ??
+      0) > 0;
   const goTo = (key: string) => {
     setMenuOpen(false);
     go(key);
@@ -1518,9 +1141,10 @@ function Workspace() {
   );
   const connection = useQuery({
     queryKey: ["connection", user.id],
-    queryFn: async () => {
+    initialData: user,
+    queryFn: async ({ signal }) => {
       const sessionId = useAuth.getState().session?.id;
-      const current = (await api.get<User>("/auth/me")).data;
+      const current = (await api.get<User>("/auth/me", { signal })).data;
       if (
         useAuth.getState().session?.id === sessionId &&
         useAuth.getState().user?.id === current.id
@@ -1959,38 +1583,21 @@ function Workspace() {
                     )}
                   </div>
                   {boardActive ? (
-                    <div className="task-board">
-                      {[
-                        "TODO",
-                        "IN_PROGRESS",
-                        "IN_REVIEW",
-                        "COMPLETED",
-                        "REJECTED",
-                      ]
-                        .filter(
-                          (column) =>
-                            !status ||
-                            status === column ||
-                            (status === "OVERDUE" && column !== "COMPLETED"),
-                        )
-                        .map((column) => (
-                          <TaskColumn
-                            key={JSON.stringify([
-                              column,
-                              debouncedSearch,
-                              sort,
-                              period,
-                              status,
-                            ])}
-                            period={period}
-                            overdue={status === "OVERDUE"}
-                            status={column}
-                            search={debouncedSearch}
-                            sort={sort}
-                            onSelect={setSelected}
-                          />
-                        ))}
-                    </div>
+                    <Suspense fallback={<p>{t("loading")}</p>}>
+                      <TaskBoard
+                        key={JSON.stringify([
+                          debouncedSearch,
+                          sort,
+                          period,
+                          status,
+                        ])}
+                        status={status}
+                        period={period}
+                        search={debouncedSearch}
+                        sort={sort}
+                        onSelect={setSelected}
+                      />
+                    </Suspense>
                   ) : (
                     <>
                       <TaskTable
@@ -2174,7 +1781,13 @@ function Workspace() {
                 </section>
               )}
               {view === "reports" && (
-                <ReportExplorer sources={sources} download={download} />
+                <Suspense fallback={<p>{t("loading")}</p>}>
+                  <ReportExplorer
+                    sources={sources}
+                    download={download}
+                    reportIcons={reportIcons}
+                  />
+                </Suspense>
               )}
               {view === "notifications" && (
                 <section className="panel notification-list">
@@ -2346,9 +1959,15 @@ function Workspace() {
                           aria-pressed={theme.choice.id === option.id}
                           onClick={() => theme.setChoice(option)}
                         >
-                          <span className="theme-swatch" data-palette={option.id} aria-hidden="true" />
+                          <span
+                            className="theme-swatch"
+                            data-palette={option.id}
+                            aria-hidden="true"
+                          />
                           {t(option.id + "Option")}
-                          {theme.choice.id === option.id && <CheckCircle2 size={16} />}
+                          {theme.choice.id === option.id && (
+                            <CheckCircle2 size={16} />
+                          )}
                         </button>
                       ))}
                     </div>
@@ -2815,7 +2434,11 @@ function Workspace() {
                         variant="outline"
                         disabled={mutation.isPending}
                         onClick={() =>
-                          confirmStatusChange(task, "requestChanges", "REJECTED")
+                          confirmStatusChange(
+                            task,
+                            "requestChanges",
+                            "REJECTED",
+                          )
                         }
                       >
                         {t("reject")}

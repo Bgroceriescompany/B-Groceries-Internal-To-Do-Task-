@@ -272,7 +272,7 @@ Add these variables in **Vercel → Settings → Environment Variables** for **P
 
 Keep **Automatically expose System Environment Variables** enabled. Remove any old `VITE_BACKEND_ORIGIN` project setting from the earlier split deployment. Use separate database credentials for any preview environment and apply migrations to that database before testing the API there. Production Git pushes build both workspaces, apply pending Prisma migrations, seed the initial administrator, and deploy the app. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
 
-If sign-in returns **403: Origin is not allowed**, set `CORS_ORIGINS` in Vercel's **Production** environment to your exact site origin, without a path, then redeploy. For this installation use `https://frontend-b-groceries.vercel.app` (no trailing slash). Separate additional trusted origins with commas. Do not use `*` or allow every `vercel.app` site. The Vercel API handler also accepts HTTPS requests whose browser Origin exactly matches that request's Host, so production aliases, custom domains, and preview URLs work without depending on a single generated URL. Forwarded-host headers do not grant access; external origins still require explicit configuration. Both CORS and write-request validation use the same policy.
+If sign-in returns **403: Origin is not allowed**, set `CORS_ORIGINS` in Vercel's **Production** environment to your exact site origin, without a path, then redeploy. For this installation use `https://frontend-gamma-one-56.vercel.app` (no trailing slash). Separate additional trusted origins with commas. Do not use `*` or allow every `vercel.app` site. The Vercel API handler also accepts HTTPS requests whose browser Origin exactly matches that request's Host, so production aliases, custom domains, and preview URLs work without depending on a single generated URL. Forwarded-host headers do not grant access; external origins still require explicit configuration. Both CORS and write-request validation use the same policy.
 
 After the first deploy, open the deployment URL. Sign in, reload to check session refresh, open Tasks, and try an attachment upload and download. Attachments uploaded on Vercel persist in Neon. The upload limit is 4 MB per file on Vercel. Files saved to the original Docker volume require a separate transfer to be available on Vercel.
 
@@ -308,3 +308,11 @@ For the running Docker stack, `npm run test:docker` creates a separate `bgroceri
 - API and database health checks passed. BullMQ completed maintenance jobs with no failed jobs at verification.
 - A fresh database dump was restored into the separate `bgroceries_recovery_check_20261121` database and the bootstrap administrator record verified. The running application database was not replaced.
 - Browser checks verified sign-in, authenticated task forms and Khmer/English switching.
+
+## Database routing on Vercel
+
+Use the existing server-side `DATABASE_URL` for the primary and `DATABASE_READ_URL` for the read-only endpoint of the same Neon branch and database. The presence of the replica URL enables eligible reads unless `READ_REPLICA_ENABLED=false` is set. A deployment with only the primary URL continues to use the primary. Set the flag separately for Preview and Production.
+
+An authenticated administrator can check both computes at `GET /api/health/database`. The public `GET /api/health` checks primary connectivity. Clients can request immediate primary reads with `X-Read-Consistency: primary`. Authentication, authorization and business writes always use the primary.
+
+After changing a Vercel environment variable, redeploy for it to take effect. Use the existing production deployment as the rollback target if the entire release needs reverting. The [performance audit](PERFORMANCE-AUDIT.md) covers routing by module, benchmark results, fallback limits, tests and deployment verification.

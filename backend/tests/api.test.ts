@@ -218,6 +218,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
         .get("/api/tasks/")
         .auth(managerToken, { type: "bearer" })
         .expect(403);
+      await request(app).get("/api/TASKS/BOARD/").auth(managerToken,{type:"bearer"}).expect(403);
       await request(app)
         .get("/api/reports/csv?module=tasks")
         .auth(managerToken, { type: "bearer" })
@@ -356,6 +357,108 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       await db.task.deleteMany({
         where: { creatorId: manager.id, title: { startsWith: search } },
       });
+    }
+  });
+  it("matches scoped board columns to list filters, independent pages and totals", async () => {
+    const search = "Board " + suffix;
+    const base = {
+      title: search,
+      dueAt: new Date(Date.now() - 60000),
+      assigneeId: employee.id,
+      departmentId: department.id,
+      creatorId: manager.id,
+    };
+    await db.task.createMany({
+      data: [
+        { ...base, title: search + " one" },
+        { ...base, title: search + " two" },
+        { ...base, status: "IN_PROGRESS" },
+        { ...base, status: "COMPLETED" },
+        {
+          ...base,
+          title: search + " other",
+          assigneeId: outsider.id,
+          departmentId: other.id,
+        },
+      ],
+    });
+    const get = (url: string, token: string, params: object) =>
+      request(app)
+        .get("/api/" + url)
+        .auth(token, { type: "bearer" })
+        .query({ search, limit: 1, order: "desc", sort: "title", ...params })
+        .expect(200);
+    try {
+      for (const token of [
+        managerToken,
+        employeeToken,
+        outsideToken,
+        adminToken,
+      ]) {
+        const { body } = await get("tasks/board", token, {
+          page_TODO: 2,
+          page_COMPLETED: 50,
+        });
+        for (const status of ["TODO", "IN_PROGRESS", "COMPLETED", "REJECTED"]) {
+          const col = body[status];
+          const list = await get("tasks", token, { status, page: col.page });
+          expect(col.total).toBe(list.body.total);
+          expect(col.items.map((r: any) => r.id)).toEqual(
+            list.body.items.map((r: any) => r.id),
+          );
+        }
+      }
+      const { taskInclude } = await import("../src/repositories/tasks.js");
+      const expected = await db.task.findMany({
+        where: { departmentId: department.id, title: { startsWith: search } },
+        include: taskInclude,
+        orderBy: [{ title: "desc" }, { id: "asc" }],
+      });
+      expect(
+        (await get("tasks", managerToken, { limit: 20 })).body.items,
+      ).toEqual(JSON.parse(JSON.stringify(expected)));
+      const {reportData}=await import("../src/modules/reports/data.js");
+      const full=await reportData("tasks",manager);
+      const preview=await request(app).get("/api/reports/preview").auth(managerToken,{type:"bearer"}).query({module:"tasks",page:2,limit:1}).expect(200);
+      expect(preview.body.rows).toEqual(full.values.slice(1,2));
+      expect(preview.body.summary).toEqual(full.summary);
+      const { calculateKpis } = await import("../src/services/kpis.js");
+      const all = await db.task.findMany({
+        where: { departmentId: department.id },
+      });
+      const dashboard = await request(app)
+        .get("/api/dashboards")
+        .auth(managerToken, { type: "bearer" })
+        .expect(200);
+      expect(dashboard.body).toMatchObject(calculateKpis(all));
+      const overdue = await get("tasks/board", managerToken, {
+        period: "week",
+        overdue: 1,
+      });
+      expect(overdue.body.COMPLETED).toBeUndefined();
+      expect(overdue.body.TODO.total).toBe(2);
+      expect(
+        (await get("tasks/board", managerToken, { departmentId: other.id }))
+          .body.TODO.total,
+      ).toBe(0);
+      await request(app)
+        .get("/api/tasks/board?page_TODO=0")
+        .auth(managerToken, { type: "bearer" })
+        .expect(400);
+    } finally {
+      await db.task.deleteMany({
+        where: { creatorId: manager.id, title: { startsWith: search } },
+      });
+    }
+  });
+  it("paginates report previews with the export's scope and totals",async()=>{
+    const {reportData}=await import("../src/modules/reports/data.js");
+    for(const source of ["tasks","employees","notifications","audit","approvals"]){
+      const full=await reportData(source,admin);
+      const preview=await request(app).get("/api/reports/preview").auth(adminToken,{type:"bearer"}).query({module:source,page:2,limit:1}).expect(200);
+      expect(preview.body.total).toBe(full.values.length);
+      expect(preview.body.rows).toEqual(full.values.slice(1,2));
+      expect(preview.body.summary).toEqual(full.summary);
     }
   });
   it("exports every business module", async () => {
@@ -571,6 +674,10 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     expect(first.body.items).toHaveLength(1);
     expect(first.body.items[0].taskId).toBe(task.id);
     expect(first.body.unread).toBe(3);
+    const badge = await request(app).get("/api/notifications/unread").auth(employeeToken,{type:"bearer"}).expect(200);
+    expect(badge.body).toEqual({unread:first.body.unread});
+    const empty = await request(app).get("/api/notifications").query({...query,page:999}).auth(employeeToken,{type:"bearer"}).expect(200);
+    expect(empty.body).toEqual({items:[],unread:first.body.unread,total:first.body.total});
     const outOfScope = await request(app)
       .get("/api/notifications")
       .query(query)
