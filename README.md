@@ -137,7 +137,7 @@ The day-to-day flow is **set up departments and people → assign work → submi
 
 In **Team members → Manage roles**, choose **Hidden**, **View**, or **Modify**, then save. Hidden removes a module from navigation and blocks its API and report source. View opens the module. Modify enables its supported actions within the person's existing record scope. For example, it can allow department renaming or editing a team member's job position. Only administrators can change account access. Analytics and report modules have viewing and export actions. Administrators retain full access.
 
-Open a department card to see its total, active, and inactive headcounts. In **Tasks**, the table and board initially show tasks created since Monday at midnight in Cambodia. Choose **All time** to reopen older work. The weekly change affects the displayed list only. Task records, review history, attachments, and report exports remain available. On **Overview**, select Total tasks, Completed, Awaiting review, or Overdue to open the matching all-time task list.
+Open a department card to see its total, active, and inactive headcounts. In **Tasks**, the table and board initially show all open tasks and tasks approved in the past seven days. Choose **All time** to reopen older work. The weekly change affects the displayed list only. Task records, review history, attachments, and report exports remain available. On **Overview**, select Total tasks, Completed, Awaiting review, or Overdue to open the matching all-time task list.
 
 ### 2. Create and assign a task
 
@@ -175,7 +175,7 @@ For recurring tasks, the worker creates the next occurrence after approval. Its 
 - **Performance → KPI by position** groups visible work by employees' current job titles. Existing accounts without a title appear under **Position unassigned**.
 - **Performance → My KPI** shows the signed-in user's assigned workload, approvals, overdue tasks, on-time rate, and weighted score. Performance also includes an employee breakdown.
 - **Departments** summarizes staffing and task results for visible departments.
-- **Reports** lets you select a module and export **PDF**, **XLSX**, or **CSV**. Available sources include Overview, Tasks, Approvals, Performance, KPI by position, My KPI, Departments, Team members, Notifications, and Audit log. Administrators can also export role permissions. Reports require access to the selected module.
+- **Reports** lets you select a module and export **PDF**, **XLSX**, or **CSV**. In the Tasks report, choose an assignee to see their all-time task summary and export their task details. Available sources include Overview, Tasks, Approvals, Performance, KPI by position, My KPI, Departments, Team members, Notifications, and Audit log. Administrators can also export role permissions. Reports require access to the selected module.
 - **Audit log** shows recorded account and task activity for administrators and directors with access.
 
 | KPI                    | Calculation                                                              |
@@ -193,7 +193,7 @@ Open **Settings** to select **Header** or **Sidebar** navigation, choose **Light
 
 ### 7. Set automatic logout
 
-Open **Settings → Automatic logout** and select **1 minute**, **3 minutes**, or **5 minutes**. The default is **3 minutes**. This preference is saved to your account and applies to your sessions. Mouse, keyboard, touch, and scroll activity keep the current session active. Background polling, token refresh, and socket traffic do not reset inactivity. Refreshing or reopening the page cannot revive an expired session.
+Open **Settings → Automatic logout** and select **1 minute**, **3 minutes**, **5 minutes**, or **15 minutes**. The default is **15 minutes**. This preference is saved to your account and applies to your sessions. Mouse, keyboard, touch, and scroll activity keep the current session active. Background polling, token refresh, and socket traffic do not reset inactivity. Refreshing or reopening the page cannot revive an expired session.
 
 At timeout the app clears the signed-in view and cached data, then returns to sign-in. The server rejects expired sessions even if a browser is suspended or offline. Tabs sharing the same browser session synchronize activity and logout. The server also requires a new sign-in after 8 hours even when you remain active.
 

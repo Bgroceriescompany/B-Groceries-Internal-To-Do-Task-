@@ -40,15 +40,52 @@ function reportSource(
   return source;
 }
 
+export const reportAssignees: RequestHandler = async (req, res) => {
+  reportSource("tasks", req.user, res.locals.modules);
+  const { role, id, departmentId } = req.user;
+  const where =
+    role === "EMPLOYEE"
+      ? { id }
+      : role === "MANAGER"
+        ? {
+            OR: [
+              {
+                departmentId:
+                  departmentId ?? "00000000-0000-0000-0000-000000000000",
+              },
+              {
+                tasks: {
+                  some: {
+                    departmentId:
+                      departmentId ?? "00000000-0000-0000-0000-000000000000",
+                  },
+                },
+              },
+            ],
+          }
+        : {};
+  res.json(
+    await database.primary.user.findMany({
+      where,
+      select: { id: true, name: true, email: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    }),
+  );
+};
+
 function loadReport(
   req: Request,
   source: ReturnType<typeof reportSource>,
   page?: { skip: number; take: number },
 ) {
+  const assigneeId =
+    source === "tasks"
+      ? z.string().uuid().optional().parse(req.query.assigneeId)
+      : undefined;
   if (["employees", "notifications", "roles", "approvals"].includes(source))
     return reportData(source, req.user, database.primary, page);
   return database.read(req, (reader) =>
-    reportData(source, req.user, reader, page),
+    reportData(source, req.user, reader, page, assigneeId),
   );
 }
 export const previewReport: RequestHandler = async (req, res) => {

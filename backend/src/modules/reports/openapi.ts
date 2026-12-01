@@ -14,7 +14,7 @@ const endpoints = [
   [
     "patch",
     "/auth/session",
-    "Set idle logout to 1, 3, or 5 minutes",
+    "Set idle logout to 1, 3, 5, or 15 minutes",
     "SessionSettings",
   ],
   ["post", "/auth/password", "Change password", "Password"],
@@ -63,6 +63,7 @@ const endpoints = [
   ["patch", "/notifications/read-all", "Mark all notifications read"],
   ["get", "/audit", "Audit trail"],
   ["get", "/reports/{format}", "Export CSV XLSX PDF"],
+  ["get", "/reports/assignees", "List assignees available in task reports"],
   ["get", "/reports/preview", "Preview report rows and summary"],
 ];
 for (const [method, path, summary, schema] of endpoints) {
@@ -74,7 +75,9 @@ for (const [method, path, summary, schema] of endpoints) {
       required: true,
       schema: { type: "string", enum: ["DIRECTOR", "MANAGER", "EMPLOYEE"] },
     });
-  if (path.startsWith("/reports/"))
+  if (["/reports/preview", "/reports/{format}"].includes(path))
+    parameters.push({ in: "query", name: "assigneeId", description: "Filter the tasks report by assignee", schema: { type: "string", format: "uuid" } });
+  if (["/reports/preview", "/reports/{format}"].includes(path))
     parameters.push({
       in: "query",
       name: "module",
@@ -239,7 +242,7 @@ export const openapi = {
     title: "Bgroceries Performance API",
     version: "1.0.0",
     description:
-      "5 minute session-bound bearer tokens. Rotating HttpOnly refresh cookie. Server-enforced 1, 3, or 5 minute inactivity timeout and 8 hour absolute session limit. Only POST /auth/activity renews idle time. Manager access scoped to department. No self approval. page/limit pagination; task filters: search/status/departmentId/sort/order.",
+      "5 minute session-bound bearer tokens. Rotating HttpOnly refresh cookie. Server-enforced 1, 3, 5, or 15 minute inactivity timeout and 8 hour absolute session limit. Only POST /auth/activity renews idle time. Manager access scoped to department. No self approval. page/limit pagination; task filters: search/status/departmentId/sort/order.",
   },
   servers: [{ url: "/api" }],
   paths,
@@ -253,7 +256,7 @@ export const openapi = {
         additionalProperties: false,
         required: ["idleTimeoutMinutes"],
         properties: {
-          idleTimeoutMinutes: { type: "integer", enum: [1, 3, 5] },
+          idleTimeoutMinutes: { type: "integer", enum: [1, 3, 5, 15] },
         },
       },
       Login: {

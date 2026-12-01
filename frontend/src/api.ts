@@ -12,11 +12,11 @@ export type User = {
   position?: string | null;
   active?: boolean;
   department?: { name: string };
-  idleTimeoutMinutes?: 1 | 3 | 5;
+  idleTimeoutMinutes?: 1 | 3 | 5 | 15;
 };
 export type SessionInfo = {
   id: string;
-  idleTimeoutMinutes: 1 | 3 | 5;
+  idleTimeoutMinutes: 1 | 3 | 5 | 15;
   idleExpiresAt: string;
   absoluteExpiresAt: string;
 };

@@ -30,7 +30,7 @@ model User {
  name String
  mustChangePassword Boolean @default(false)
  credentialVersion Int @default(0)
- idleTimeoutMinutes Int @default(3)
+ idleTimeoutMinutes Int @default(15)
  position String?
  passwordHash String
  role Role @default(EMPLOYEE)

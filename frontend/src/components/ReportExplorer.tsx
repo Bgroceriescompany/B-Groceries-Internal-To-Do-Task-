@@ -77,19 +77,31 @@ export default function ReportExplorer({
   const source = sources.includes(selection) ? selection : (sources[0] ?? "");
   const [layout, setLayout] = useState<"table" | "cards">("table");
   const [page, setPage] = useState(1);
+  const [person, setPerson] = useState("");
+  const assigneeId = source === "tasks" ? person || undefined : undefined;
+  const people = useQuery<{ id: string; name: string; email: string }[]>({
+    queryKey: ["report-assignees"],
+    enabled: source === "tasks",
+    queryFn: async () => (await api.get("/reports/assignees")).data,
+  });
   const limit = 20;
   const report = useQuery<ReportPreview>({
     enabled: !!source,
     staleTime: 30000,
-    queryKey: ["report-preview", source, page],
+    queryKey: ["report-preview", source, page, assigneeId],
     queryFn: async (ctx) =>
       (
         await api.get("/reports/preview", {
-          params: { module: source, page, limit },
+          params: { module: source, page, limit, assigneeId },
           ...readOptions(ctx),
         })
       ).data,
   });
+  const selectSource = (next: string) => {
+    setSelection(next);
+    setPage(1);
+    setLayout("table");
+  };
   const headerLabel = (header: string) =>
     t(reportHeaders[header] ?? header, { defaultValue: header });
   const formatCell = (header: string, value: string | number) => {
@@ -111,6 +123,12 @@ export default function ReportExplorer({
   const data = report.data;
   return (
     <section className="panel reports-panel">
+      <label className="report-source-picker">
+        {t("modules")}
+        <select value={source} onChange={(event) => selectSource(event.target.value)}>
+          {sources.map(key => <option key={key} value={key}>{t(key)}</option>)}
+        </select>
+      </label>
       <div className="report-modules" role="group" aria-label={t("modules")}>
         {sources.map((module) => {
           const Icon = reportIcons[module];
@@ -119,11 +137,7 @@ export default function ReportExplorer({
               key={module}
               variant={source === module ? "default" : "outline"}
               aria-pressed={source === module}
-              onClick={() => {
-                setSelection(module);
-                setPage(1);
-                setLayout("table");
-              }}
+              onClick={() => selectSource(module)}
             >
               <Icon size={17} aria-hidden="true" className="shrink-0" />
               <span>{t(module)}</span>
@@ -133,6 +147,28 @@ export default function ReportExplorer({
       </div>
       <div className="report-controls">
         {source && <h2>{t("moduleReport", { module: t(source) })}</h2>}
+        {source === "tasks" && (
+          <label>
+            {t("assignee")}
+            <select
+              value={person}
+              onChange={(e) => {
+                setPerson(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">{t("allAssignees")}</option>
+              {people.data?.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.email})
+                </option>
+              ))}
+            </select>
+            {people.isError && (
+              <button onClick={() => people.refetch()}>{t("retry")}</button>
+            )}
+          </label>
+        )}
         <div className="report-exports" role="group" aria-label={t("export")}>
           {[
             ["xlsx", "Excel"],
@@ -147,8 +183,8 @@ export default function ReportExplorer({
               aria-label={`${t("export")} ${label}`}
               onClick={() =>
                 download(
-                  `/reports/${format}?module=${source}`,
-                  `bgroceries-${source}.${format}`,
+                  `/reports/${format}?module=${source}${assigneeId ? "&assigneeId=" + assigneeId : ""}`,
+                  `bgroceries-${source}${assigneeId ? "-" + assigneeId : ""}.${format}`,
                 )
               }
             >

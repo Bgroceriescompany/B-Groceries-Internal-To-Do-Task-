@@ -161,7 +161,7 @@ function Empty() {
     <div className="empty">
       <ClipboardList size={32} />
       <h3>{t("empty")}</h3>
-      <p>{t("emptyTasks")}</p>
+
     </div>
   );
 }
@@ -422,7 +422,7 @@ function SessionSettings() {
       <legend>{t("autoLogout")}</legend>
       <p>{t("autoLogoutHelp")}</p>
       <div>
-        {([1, 3, 5] as const).map((minutes) => (
+        {([1, 3, 5, 15] as const).map((minutes) => (
           <button
             type="button"
             key={minutes}
@@ -1034,6 +1034,7 @@ function Workspace() {
     audit: "auditSub",
     settings: "settingsSub",
   };
+  const PageIcon = nav.find(([key]) => key === view)?.[1] ?? LayoutDashboard;
   const pageSubtitle = subtitle[view];
   const currentQuery =
     view === "audit"
@@ -1188,6 +1189,9 @@ function Workspace() {
         (sideMode && compact ? "rail-compact" : "")
       }
     >
+      <a className="workspace-skip" href="#workspace-content">
+        {t("skipToContent")}
+      </a>
       {sideMode ? (
         <aside className={"app-sidebar" + (compact ? " collapsed" : "")}>
           <div className="sidebar-header">
@@ -1260,7 +1264,12 @@ function Workspace() {
       )}
       {mobile && menuOpen && (
         <Modal title={t("workspace")} onClose={() => setMenuOpen(false)}>
-          <nav className="sidebar-nav">{links(true)}</nav>
+          <nav
+            className="sidebar-nav mobile-modules"
+            aria-label={t("workspace")}
+          >
+            {links(true)}
+          </nav>
           <div className="sidebar-controls-row">
             <Language />
             {profile}
@@ -1269,11 +1278,16 @@ function Workspace() {
         </Modal>
       )}
       <div className="main-area">
-        <main>
+        <main id="workspace-content" tabIndex={-1}>
           <header className="page-heading">
             <div className="heading-copy">
-              <h1>{t(view)}</h1>
-              {pageSubtitle && <p>{t(pageSubtitle)}</p>}
+              <span className="module-icon" aria-hidden="true">
+                <PageIcon size={24} />
+              </span>
+              <div>
+                <h1>{t(view)}</h1>
+                {pageSubtitle && <p>{t(pageSubtitle)}</p>}
+              </div>
             </div>
             {manager &&
               canModify("tasks") &&
@@ -1470,18 +1484,12 @@ function Workspace() {
               )}
               {["tasks", "approvals"].includes(view) && (
                 <section className="panel task-panel">
-                  {!boardActive && (
+                  {view === "approvals" && (
                     <div className="status-pills">
-                      {(view === "approvals"
-                        ? ["IN_REVIEW", "COMPLETED", "REJECTED"]
-                        : ["", "IN_REVIEW", "COMPLETED", "REJECTED"]
-                      ).map((k) => (
+                      {["IN_REVIEW", "COMPLETED", "REJECTED"].map((k) => (
                         <button
                           key={k}
-                          aria-pressed={
-                            (status ||
-                              (view === "approvals" ? "IN_REVIEW" : "")) === k
-                          }
+                          aria-pressed={(status || "IN_REVIEW") === k}
                           onClick={() => {
                             setStatus(k);
                             setPage(1);
@@ -1506,56 +1514,83 @@ function Workspace() {
                       />
                     </label>
                     {view === "tasks" && (
-                      <select
-                        aria-label={t("taskPeriod")}
-                        value={period}
-                        onChange={(e) => {
-                          setPeriod(e.target.value);
-                          setPage(1);
-                        }}
-                      >
-                        <option value="week">{t("thisWeek")}</option>
-                        <option value="all">{t("allTime")}</option>
-                      </select>
+                      <label className="filter-field">
+                        <span>{t("taskPeriod")}</span>
+                        <select
+                          aria-label={t("taskPeriod")}
+                          value={period}
+                          onChange={(e) => {
+                            setPeriod(e.target.value);
+                            setPage(1);
+                          }}
+                        >
+                          <option value="week">{t("thisWeek")}</option>
+                          <option value="all">{t("allTime")}</option>
+                        </select>
+                      </label>
                     )}
                     {view === "tasks" && (
+                      <label className="filter-field">
+                        <span>{t("status")}</span>
+                        <select
+                          aria-label={t("status")}
+                          value={status}
+                          onChange={(e) => {
+                            setStatus(e.target.value);
+                            setPage(1);
+                          }}
+                        >
+                          <option value="">{t("allStatuses")}</option>
+                          {[
+                            "TODO",
+                            "IN_PROGRESS",
+                            "IN_REVIEW",
+                            "COMPLETED",
+                            "REJECTED",
+                            "OVERDUE",
+                          ].map((s) => (
+                            <option key={s} value={s}>
+                              {t(s === "OVERDUE" ? "overdue" : s)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <label className="filter-field">
+                      <span>{t("sortBy")}</span>
                       <select
-                        aria-label={t("status")}
-                        value={status}
+                        aria-label={t("sortBy")}
+                        value={sort}
                         onChange={(e) => {
-                          setStatus(e.target.value);
+                          setSort(e.target.value);
                           setPage(1);
                         }}
                       >
-                        <option value="">{t("allStatuses")}</option>
-                        {[
-                          "TODO",
-                          "IN_PROGRESS",
-                          "IN_REVIEW",
-                          "COMPLETED",
-                          "REJECTED",
-                          "OVERDUE",
-                        ].map((s) => (
+                        {["dueAt", "title", "createdAt"].map((s, i) => (
                           <option key={s} value={s}>
-                            {t(s === "OVERDUE" ? "overdue" : s)}
+                            {t(["due", "title", "reportCreatedOn"][i])}
                           </option>
                         ))}
                       </select>
+                    </label>
+                    {(search ||
+                      status ||
+                      sort !== "dueAt" ||
+                      period !== "week") && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSearch("");
+                          setStatus("");
+                          setSort("dueAt");
+                          setPeriod("week");
+                          setPage(1);
+                        }}
+                      >
+                        {t("resetFilters")}
+                      </Button>
                     )}
-                    <select
-                      aria-label={t("due")}
-                      value={sort}
-                      onChange={(e) => {
-                        setSort(e.target.value);
-                        setPage(1);
-                      }}
-                    >
-                      {["dueAt", "title", "createdAt"].map((s, i) => (
-                        <option key={s} value={s}>
-                          {t(["due", "title", "history"][i])}
-                        </option>
-                      ))}
-                    </select>
                     {view === "tasks" && (
                       <div
                         className="task-layout"
@@ -1879,8 +1914,8 @@ function Workspace() {
                       <thead>
                         <tr>
                           <th>{t("name")}</th>
-                          <th>{t("history")}</th>
-                          <th>{t("due")}</th>
+                          <th>{t("reportAction")}</th>
+                          <th>{t("reportDate")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1908,7 +1943,7 @@ function Workspace() {
               {view === "about" && (
                 <section className="panel about-panel">
                   <p className="about-purpose">{t("aboutPurpose")}</p>
-                  <p>{t("aboutVersion", { version: "0.6" })}</p>
+                  <p>{t("aboutVersion", { version: "0.7" })}</p>
                   <p lang="en">Made By IT Deverloper Thoeun SokHeng</p>
                   <p lang="en">Powered By Neang MengChheang</p>
                   <Button asChild>

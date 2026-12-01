@@ -14,21 +14,13 @@ import { createTask, transition } from "../../services/tasks.js";
 import { ensure, HttpError } from "../../utils/errors.js";
 import { validatedAttachment } from "./uploads.js";
 const id = (value: unknown) => z.string().uuid().parse(value);
-// Cambodia uses UTC+7 year-round. A work week begins on Monday at midnight.
-export function weekStart(now: Date) {
-  const offset = 7 * 3600000;
-  const local = new Date(now.getTime() + offset);
-  local.setUTCDate(local.getUTCDate() - ((local.getUTCDay() + 6) % 7));
-  local.setUTCHours(0, 0, 0, 0);
-  return new Date(local.getTime() - offset);
-}
 function taskFilters(req: Request, q: z.infer<typeof pageInput>) {
   const period = z.enum(["week", "all"]).default("all").parse(req.query.period);
   const now = new Date();
   const conditions = [taskScopeSql(req.user)];
   if (period === "week")
     conditions.push(
-      Prisma.sql`t."createdAt" BETWEEN ${weekStart(now)} AND ${now}`,
+      Prisma.sql`(t.status <> 'COMPLETED' OR COALESCE(t."completedAt", t."updatedAt") > ${new Date(now.getTime() - 7 * 86400000)})`,
     );
   if (req.query.overdue === "1")
     conditions.push(Prisma.sql`t.status <> 'COMPLETED' AND t."dueAt" < ${now}`);

@@ -15,11 +15,16 @@ type Counts = {
 const totals = Prisma.sql`count(*)::int AS count, sum(t.weight) AS weight,
   count(*) FILTER (WHERE t.status='COMPLETED' AND t."completedAt" <= t."dueAt")::int AS "onTime",
   count(*) FILTER (WHERE t.status <> 'COMPLETED' AND t."dueAt" < (statement_timestamp() AT TIME ZONE 'UTC'))::int AS overdue`;
-export async function taskReportSummary(user: Request["user"], reader: Reader) {
+export async function taskReportSummary(
+  user: Request["user"],
+  reader: Reader,
+  assigneeId?: string,
+) {
   const rows = await reader.$queryRaw<Counts[]>`
     SELECT t.status,${totals} FROM (
       SELECT t.status,t.weight,t."dueAt",t."completedAt" FROM ${table("Task")} t WHERE ${taskScopeSql(user)}
-      ORDER BY t."dueAt",t.id LIMIT 10000
+      ${assigneeId ? Prisma.sql`AND t."assigneeId" = ${assigneeId}::uuid` : Prisma.empty}
+      ORDER BY t."dueAt",t.id ${assigneeId ? Prisma.empty : Prisma.sql`LIMIT 10000`}
     ) t GROUP BY t.status`;
   return summarize(rows);
 }

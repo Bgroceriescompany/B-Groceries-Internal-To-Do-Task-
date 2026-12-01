@@ -302,15 +302,8 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       else await db.rolePolicy.deleteMany({ where: { role: "MANAGER" } });
     }
   });
-  it("filters weekly tasks at Cambodia Monday midnight and keeps older records in reports", async () => {
-    const { weekStart } = await import("../src/modules/tasks/controller.js");
-    expect(weekStart(new Date("2026-11-22T16:59:59.999Z")).toISOString()).toBe(
-      "2026-11-15T17:00:00.000Z",
-    );
-    expect(weekStart(new Date("2026-11-22T17:00:00Z")).toISOString()).toBe(
-      "2026-11-22T17:00:00.000Z",
-    );
-    const monday = weekStart(new Date());
+  it("shows open tasks and only recent approvals in the default view", async () => {
+    const old = new Date(Date.now() - 8 * 86400000);
     const search = "Weekly records " + suffix;
     const base = {
       assigneeId: employee.id,
@@ -320,11 +313,19 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     };
     await db.task.createMany({
       data: [
-        { ...base, title: search + " old", createdAt: new Date(+monday - 1) },
+        { ...base, title: search + " old", createdAt: old },
+        {
+          ...base,
+          title: search + " archived",
+          createdAt: old,
+          status: "COMPLETED",
+          completedAt: old,
+        },
         {
           ...base,
           title: search + " new",
-          createdAt: monday,
+          createdAt: old,
+          completedAt: new Date(),
           status: "COMPLETED",
         },
       ],
@@ -337,12 +338,14 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
           .auth(managerToken, { type: "bearer" })
           .expect(200);
       expect(
-        (await list({ period: "week" })).body.items.map((r: any) => r.title),
-      ).toEqual([search + " new"]);
+        (await list({ period: "week" })).body.items
+          .map((r: any) => r.title)
+          .sort(),
+      ).toEqual([search + " new", search + " old"]);
       expect((await list({ period: "week", status: "TODO" })).body.total).toBe(
-        0,
+        1,
       );
-      expect((await list({ period: "all" })).body.total).toBe(2);
+      expect((await list({ period: "all" })).body.total).toBe(3);
       expect(
         (await list({ period: "all", overdue: "1" })).body.items.map(
           (r: any) => r.title,
@@ -352,7 +355,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
         .get("/api/reports/csv?module=tasks")
         .auth(managerToken, { type: "bearer" })
         .expect(200);
-      expect(report.text).toContain(search + " old");
+      expect(report.text).toContain(search + " archived");
     } finally {
       await db.task.deleteMany({
         where: { creatorId: manager.id, title: { startsWith: search } },
@@ -650,6 +653,19 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       .expect(200);
     expect(outsider.body.rows).toEqual([]);
   });
+  it("filters task report totals, rows and exports by assignee within the viewer's scope", async () => {
+    const params = { module: "tasks", assigneeId: employee.id };
+    const get = (path: string, token: string, query = params) =>
+      request(app).get("/api/reports/" + path).query(query).auth(token, { type: "bearer" }).expect(200);
+    expect((await get("preview", adminToken)).body).toMatchObject({total: 1, summary: {total: 1}});
+    expect((await get("preview", adminToken, {...params, assigneeId: outsider.id})).body).toMatchObject({rows: [], total: 0, summary: {total: 0}});
+    expect((await get("preview", outsideToken)).body.rows).toEqual([]);
+    expect((await get("csv", managerToken)).text).toContain(task.title);
+    expect((await get("csv", outsideToken)).text).not.toContain(task.title);
+    const people = (await get("assignees", managerToken)).body;
+    expect(people.map((p: any) => p.id)).toContain(employee.id);
+    expect(people.map((p: any) => p.id)).not.toContain(outsider.id);
+  });
   it("links visible task notifications and marks every page read only for the signed-in user", async () => {
     const conflict = await db.notification.create({
       data: {
@@ -927,7 +943,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
   });
   it("enforces each inactivity option on the server without allowing refresh or activity to revive it", async () => {
     try {
-      for (const minutes of [1, 3, 5]) {
+      for (const minutes of [1, 3, 5, 15]) {
         const signed = await request(app)
           .post("/api/auth/login")
           .send({ email: employee.email, password })
@@ -981,7 +997,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
     } finally {
       await db.user.update({
         where: { id: employee.id },
-        data: { idleTimeoutMinutes: 3 },
+        data: { idleTimeoutMinutes: 15 },
       });
     }
   });
@@ -992,7 +1008,7 @@ describe.skipIf(!enabled)("PostgreSQL API integration", () => {
       .expect(200);
     const token = signed.body.accessToken;
     const familyId = signed.body.session.id;
-    expect(signed.body.session.idleTimeoutMinutes).toBe(3);
+    expect(signed.body.session.idleTimeoutMinutes).toBe(15);
     for (const value of [0, 2, 4, 6, "1", null]) {
       await request(app)
         .patch("/api/auth/session")

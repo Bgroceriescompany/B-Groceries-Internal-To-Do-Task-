@@ -11,6 +11,7 @@ export async function reportData(
   user: Request["user"],
   db: Reader = primary,
   page?: { skip: number; take: number },
+  assigneeId?: string,
 ): Promise<{
   headers: string[];
   values: (string | number)[][];
@@ -207,7 +208,9 @@ export async function reportData(
       where:
         source === "personal"
           ? { AND: [scope, { assigneeId: user.id }] }
-          : scope,
+          : assigneeId
+            ? { AND: [scope, { assigneeId }] }
+            : scope,
       select: {
         departmentId: true,
         assigneeId: true,
@@ -226,9 +229,11 @@ export async function reportData(
         creator: { select: { name: true } },
       },
       orderBy: [{ dueAt: "asc" }, { id: "asc" }],
-      ...(source === "tasks" ? bounds : {}),
+      ...(source === "tasks" ? (assigneeId ? page : bounds) : {}),
     }),
-    source === "tasks" && page ? taskReportSummary(user, db) : undefined,
+    source === "tasks" && page
+      ? taskReportSummary(user, db, assigneeId)
+      : undefined,
   ]);
   if (source === "positions") {
     const rows = positionKpis(tasks, await visiblePositionRoster(user, db));

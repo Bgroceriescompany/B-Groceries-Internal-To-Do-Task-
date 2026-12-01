@@ -8,7 +8,7 @@ import { login, hashToken, rotate } from "../services/auth.js";
 import { database, db, env, isAllowedOrigin } from "../config/index.js";
 import { ensure } from "../utils/errors.js";
 import * as c from "../controllers/api.js";
-import { exportReport, previewReport } from "../modules/reports/controller.js";
+import { exportReport, previewReport, reportAssignees } from "../modules/reports/controller.js";
 import {
   upload,
   saveUpload,
@@ -190,7 +190,7 @@ router.post("/auth/activity", async (req, res) => {
 router.patch("/auth/session", async (req, res) => {
   const { idleTimeoutMinutes } = z
     .object({
-      idleTimeoutMinutes: z.union([z.literal(1), z.literal(3), z.literal(5)]),
+      idleTimeoutMinutes: z.union([z.literal(1), z.literal(3), z.literal(5), z.literal(15)]),
     })
     .strict()
     .parse(req.body);
@@ -407,5 +407,6 @@ router.get("/notifications/unread", async (req, res) => {
 router.patch("/notifications/read-all", c.readAllNotifications);
 router.patch("/notifications/:id/read", c.readNotification);
 router.get("/audit", roles("ADMIN", "DIRECTOR"), c.audit);
+router.get("/reports/assignees", reportAssignees);
 router.get("/reports/preview", previewReport);
 router.get("/reports/:format", exportReport);
