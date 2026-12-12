@@ -7,7 +7,7 @@ services:
     environment:
       DATABASE_URL: ${NEON_DATABASE_URL:?Set NEON_DATABASE_URL in the root .env}
     depends_on: !reset {}
-    command: [sh, -c, 'node scripts/check-neon.mjs && npm run migrate && npm run seed']
+    command: [python, manage.py, setup, --provider, neon]
   api:
     environment:
       DATABASE_READ_URL: ${DATABASE_READ_URL:-}

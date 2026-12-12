@@ -1,0 +1,8 @@
+version: "3"
+agent:
+  authtoken: REPLACE_WITH_NGROK_AUTHTOKEN
+endpoints:
+  - name: bgroceries
+    url: https://kpi-ngrok.example.com
+    upstream:
+      url: http://127.0.0.1:8080

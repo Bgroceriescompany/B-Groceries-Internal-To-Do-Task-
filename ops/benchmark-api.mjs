@@ -1,10 +1,8 @@
-// Run with node --import tsx --env-file=backend/.env ops/benchmark-api.mjs [--board].
+// Run with node --env-file=backend/.env ops/benchmark-api.mjs [--board].
 import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import request from "supertest";
-import { setTimeout as delay } from "node:timers/promises";
-import { performance } from "node:perf_hooks";
+import { spawnSync } from "node:child_process";
 
 const url = new URL(process.env.DATABASE_URL);
 if (!["127.0.0.1", "localhost"].includes(url.hostname))
@@ -31,7 +29,7 @@ process.env.NODE_ENV = "test";
 process.env.TELEGRAM_BOT_TOKEN = "";
 const control = new pg.Client({ connectionString: url.href });
 await control.connect();
-let db, server;
+
 try {
   await control.query(`CREATE SCHEMA "${schema}"`);
   await control.query(`SET search_path TO "${schema}",public`);
@@ -98,137 +96,37 @@ try {
     "SessionFamily",
   ])
     await control.query(`ANALYZE "${t}"`);
-  ({ db } = await import("../backend/src/config/index.ts"));
-  const { accessToken } = await import("../backend/src/services/auth.ts");
-  const token = accessToken({ id: manager, credentialVersion: 0 }, family);
-  const { logger } = await import("../backend/src/config/index.ts");
-  let requestMetrics;
-  logger.info = (fields, message) => {
-    if (message === "API timing") requestMetrics = fields;
-  };
-  const { app } = await import("../backend/src/app.ts");
-  server = app.listen(0, "127.0.0.1");
-  const auditToken = accessToken(
-    { id: director, credentialVersion: 0 },
-    directorFamily,
+  const result = spawnSync(
+    process.execPath,
+    [
+      "ops/python-backend.mjs",
+      "../ops/benchmark_api.py",
+      ...process.argv.slice(2),
+    ],
+    { stdio: "inherit", env: process.env },
   );
-  const get = (path) => {
-    const call =
-      path === "auth/activity"
-        ? request(server)
-            .post("/api/" + path)
-            .send({ activityAgeMs: 0 })
-        : request(server).get("/api/" + path);
-    return call
-      .auth(path === "audit" ? auditToken : token, { type: "bearer" })
-      .expect(200);
-  };
-  const statuses = [
-    "TODO",
-    "IN_PROGRESS",
-    "IN_REVIEW",
-    "COMPLETED",
-    "REJECTED",
-  ];
-  const paths = {
-    session: ["auth/session"],
-    tasks: ["tasks"],
-    approvals: ["approvals"],
-    dashboard: ["dashboards"],
-    departments: ["departments"],
-    users: ["users"],
-    notifications: ["notifications?includeCounts=1"],
-    activity: ["auth/activity"],
-    audit: ["audit"],
-    report: ["reports/preview?module=tasks&page=2&limit=20"],
-    board: process.argv.includes("--board")
-      ? ["tasks/board?limit=10"]
-      : statuses.map((s) => "tasks?limit=10&status=" + s),
-  };
-  // Optional controlled network sensitivity test. Delay delivery of each SQL
-  // result while preserving existing query concurrency and checkout lifetimes.
-  const sqlDelay = process.argv.includes("--delay-50ms") ? 50 : 0;
-  const sampleCount = sqlDelay ? 5 : 15;
-  const original = pg.Client.prototype.query;
-  let count = 0;
-  pg.Client.prototype.query = function (...args) {
-    count++;
-    if (!sqlDelay) return original.apply(this, args);
-    const callback = args.at(-1);
-    if (typeof callback === "function") {
-      args[args.length - 1] = (...result) =>
-        setTimeout(() => callback(...result), sqlDelay);
-      return original.apply(this, args);
-    }
-    return original.apply(this, args).then(async (result) => {
-      await delay(sqlDelay);
-      return result;
-    });
-  };
-  const timings = {};
-  try {
-    for (const [name, urls] of Object.entries(paths)) {
-      const samples = [];
-      let calls;
-      for (let i = 0; i < sampleCount + 2; i++) {
-        count = 0;
-        const start = performance.now();
-        await Promise.all(urls.map(get));
-        if (i >= 2) samples.push(performance.now() - start);
-        calls = count;
-        if (
-          process.argv.includes("--board") &&
-          (requestMetrics?.sqlCalls !== count ||
-            !requestMetrics.checkouts ||
-            !requestMetrics.authMs ||
-            !requestMetrics.jsonMs ||
-            !requestMetrics.sqlMs)
-        )
-          throw Error("Missing or misattributed request timing for " + name);
-      }
-      samples.sort((a, b) => a - b);
-      timings[name] = {
-        p50Ms: +samples[Math.floor(sampleCount / 2)].toFixed(1),
-        p95Ms: +samples[Math.ceil(sampleCount * 0.95) - 1].toFixed(1),
-        sql: calls,
-        primary: requestMetrics?.primaryQueries,
-        replica: requestMetrics?.replicaQueries,
-        http: urls.length,
-      };
-    }
-    console.table(timings);
-    if (process.argv.includes("--stats")) {
-      // Register the extension in this disposable schema for inspection, then roll back.
-      await control.query("BEGIN");
-      try {
-        await control.query(
-          "CREATE EXTENSION IF NOT EXISTS pg_stat_statements",
-        );
-        const stats = await control.query(
-          `SELECT calls, round(mean_exec_time::numeric,3) AS mean_ms,
+  if (result.status !== 0) throw Error("Python benchmark failed");
+  if (process.argv.includes("--stats")) {
+    // Register the extension in this disposable schema for inspection, then roll back.
+    await control.query("BEGIN");
+    try {
+      await control.query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+      const stats = await control.query(
+        `SELECT calls, round(mean_exec_time::numeric,3) AS mean_ms,
           round(total_exec_time::numeric,2) AS total_ms, rows,
           CASE WHEN query LIKE '%WITH requested%' THEN 'board'
                WHEN query LIKE '%WITH filtered%' THEN 'task-list'
                WHEN query LIKE '%json_build_object%SessionFamily%' THEN 'auth'
                WHEN query LIKE '%GROUP BY d.id%' THEN 'dashboard' ELSE 'other' END AS kind
           FROM pg_stat_statements WHERE query LIKE $1 AND calls >= 10 ORDER BY total_exec_time DESC LIMIT 10`,
-          ["%" + schema + "%"],
-        );
-        console.table(stats.rows);
-      } finally {
-        await control.query("ROLLBACK");
-      }
+        ["%" + schema + "%"],
+      );
+      console.table(stats.rows);
+    } finally {
+      await control.query("ROLLBACK");
     }
-  } finally {
-    pg.Client.prototype.query = original;
   }
 } finally {
-  if (server) await new Promise((r) => server.close(r));
-  if (db) {
-    const { database } = await import("../backend/src/config/index.ts");
-    if (database) await database.disconnect();
-    else await db.$disconnect();
-  }
   await control.query(`DROP SCHEMA "${schema}" CASCADE`);
   await control.end();
 }

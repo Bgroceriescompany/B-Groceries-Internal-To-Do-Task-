@@ -13,3 +13,7 @@ backups/
 /tmp/kpi-slide-build/
 /output/Bgroceries KPI Tracker - Local Screenshots.zip
 /output/Bgroceries KPI Tracker - Tested Module Walkthrough.pptx
+
+**/.venv/
+**/__pycache__/
+service_runtime/

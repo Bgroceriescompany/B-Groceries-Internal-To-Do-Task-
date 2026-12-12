@@ -1,18 +1,32 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "regions": ["sin1"],
+  "regions": [
+    "sin1"
+  ],
   "installCommand": "npm ci --include=dev",
   "buildCommand": "node ops/build-vercel.mjs",
   "outputDirectory": "frontend/dist",
   "functions": {
-    "api/handler.js": {
-      "maxDuration": 60
+    "api/index.py": {
+      "maxDuration": 60,
+      "includeFiles": "backend/{src/**,assets/**,http_routes.json,openapi.json,fastapi_app.py}",
+      "excludeFiles": "{service_runtime/**,node_modules/**,backend/{node_modules,.venv,dist,tests,prisma,uploads}/**,frontend/**,ops/**,.local/**,tmp/**,output/**,backups/**,**/.env,**/.env.*}"
     }
   },
   "routes": [
-    { "src": "^/api/(.+)$", "dest": "/api/handler?__express_path=$1" },
-    { "handle": "filesystem" }
+    {
+      "src": "^/(api(?:/.*)?|health)$",
+      "dest": "/api/index?__kpi_path=$1"
+    },
+    {
+      "handle": "filesystem"
+    }
   ],
-  "crons": [{ "path": "/api/maintenance", "schedule": "0 0 * * *" }]
+  "crons": [
+    {
+      "path": "/api/maintenance",
+      "schedule": "0 0 * * *"
+    }
+  ]
 }

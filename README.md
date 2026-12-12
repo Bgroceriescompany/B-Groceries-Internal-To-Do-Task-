@@ -1,12 +1,12 @@
 # B’GROCERIES Performance & Accountability
 
-A React.js + TypeScript frontend connected to an Express.js REST API, PostgreSQL, Prisma and Redis. All dashboard figures come from stored task records. The only bootstrap data is the Operations department and an administrator; business records start empty.
+A React.js + TypeScript frontend connected to a FastAPI REST API, PostgreSQL, Psycopg and Redis. All dashboard figures come from stored task records. The only bootstrap data is the Operations department and an administrator; business records start empty.
 
 Go to [How to use the system](#how-to-use-the-system) for account setup, the task and approval workflow, KPI tracking, and reports.
 
 ## Run the backend locally
 
-See the [backend README](backend/README.md) for configuration, API endpoints, Redis workers, and troubleshooting. Run these commands from the repository root. Use Node.js 24 or 26 and install PostgreSQL 18 for the Windows local setup:
+See the [backend README](backend/README.md) for configuration, API endpoints, Redis workers, and troubleshooting. Run these commands from the repository root. Install Python 3.11 or newer, Node.js 24 or 26, and PostgreSQL 18 for the Windows local setup:
 
 ```powershell
 npm ci
@@ -14,7 +14,7 @@ npm run setup:local
 npm run dev:backend
 ```
 
-`setup:local` starts the isolated development PostgreSQL cluster, generates the Prisma client, applies migrations, and seeds the administrator. It preserves existing environment files and passwords. Read `SEED_EMAIL` and `SEED_PASSWORD` in `backend/.env` to sign in. API: http://localhost:4000; health: http://localhost:4000/health; API docs: http://localhost:4000/api/docs.
+`setup:local` starts the isolated development PostgreSQL cluster, installs Python dependencies, applies migrations, and seeds the administrator. It preserves existing environment files and passwords. Read `SEED_EMAIL` and `SEED_PASSWORD` in `backend/.env` to sign in. API: http://localhost:4000; health: http://localhost:4000/health; API docs: http://localhost:4000/api/docs.
 
 In a second terminal, run `npm run dev:frontend` and open http://localhost:5173. The frontend already proxies requests to the backend. If you already have PostgreSQL running on another machine or use macOS/Linux, run `npm run setup:backend` to create `backend/.env`, edit its `DATABASE_URL`, then rerun that command. Setup applies migrations to the configured database; use a development database.
 
@@ -42,7 +42,7 @@ docker compose down
 
 ## Use Supabase PostgreSQL
 
-Use a fresh Supabase project for a new installation. Express connects to Supabase over PostgreSQL, and Prisma creates its tables in the dedicated `bgroceries` schema. Redis, authentication, and attachment storage continue to run through this application. The schema should stay outside the Supabase Data API's exposed schemas. See the [Supabase Prisma setup guide](https://supabase.com/docs/guides/database/prisma).
+Use a fresh Supabase project for a new installation. The API connects to Supabase over PostgreSQL, and the migration runner creates its tables in the dedicated `bgroceries` schema. Redis, authentication, and attachment storage continue to run through this application. The schema should stay outside the Supabase Data API's exposed schemas. See the [Supabase Prisma setup guide](https://supabase.com/docs/guides/database/prisma).
 
 1. In the Supabase project dashboard, select **Connect → Session pooler**. Use the PostgreSQL URL on port 5432. The session pooler supports IPv4, including hosts that cannot reach the direct IPv6 endpoint. See [Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres).
 2. Run `.\ops\configure-supabase.ps1` in PowerShell. Paste the URL with its password placeholder intact, then enter your database password at the masked prompt. The script saves the connection in the root `.env`. For manual setup, URL-encode the password and save the entry in this format:
@@ -60,13 +60,13 @@ Use a fresh Supabase project for a new installation. Express connects to Supabas
    docker compose -f compose.yaml -f compose.supabase.yaml ps -a
    ```
 
-   The migrate service applies Prisma migrations and seeds the Operations department and administrator. That service should exit with code 0. Open [the local app](http://localhost:8080/) and sign in with `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`.
+   The migrate service applies SQL migrations and seeds the Operations department and administrator. That service should exit with code 0. Open [the local app](http://localhost:8080/) and sign in with `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`.
 
 This setup starts with fresh application records. Previous accounts, tasks, and approvals stay in the local PostgreSQL volume. To return to those records, run `docker compose up -d` without the Supabase override. The override leaves the local backup service out of the Supabase configuration. Database backups are managed through the Supabase project, while uploaded files remain in the Docker uploads volume and need a separate backup.
 
 ## Use Neon PostgreSQL
 
-### Local development with npm
+### Run FastAPI locally against existing Neon data
 
 1. In Neon, open **Connect**, select the branch, database, and owner role, and turn off **Connection pooling**. Copy the direct connection URL.
 2. Replace `DATABASE_URL` in `backend/.env` with that URL. Set `sslmode=verify-full`, add `schema=bgroceries`, and keep any other parameters Neon provides.
@@ -75,7 +75,158 @@ This setup starts with fresh application records. Previous accounts, tasks, and 
    DATABASE_URL="postgresql://ROLE:PASSWORD@ep-EXAMPLE.REGION.aws.neon.tech/neondb?sslmode=verify-full&channel_binding=require&schema=bgroceries"
    ```
 
-3. Run `npm run setup:neon -w backend` from the repository root. This verifies the connection, applies Prisma migrations, and seeds the administrator if needed. Restart the backend with `npm run dev -w backend` to use Neon. Existing local records stay in the local database.
+3. From the repository root on Windows, install the Python dependencies and start FastAPI.
+
+   ```powershell
+   py -3 -m venv backend/.venv
+   .\backend\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   .\backend\.venv\Scripts\python.exe backend\serve.py
+   ```
+
+4. Check `http://127.0.0.1:4000/api/health` for `{"status":"ok"}`. Start the frontend in a second terminal with `npm ci` and `npm run dev:frontend`, then sign in at `http://localhost:5173` using an existing account. Creates and edits in the app affect the selected Neon branch.
+
+For an existing database, start the app with its current schema and accounts. For an empty branch that you intend to initialize, run `python backend/manage.py setup --provider neon` with the backend virtual environment active. That command applies migrations and seeds the initial administrator. If the health check passes but login fails after a connection change, verify the selected Neon branch, database, and `schema=bgroceries`. A shell-level `DATABASE_URL` takes precedence over `backend/.env`.
+
+### Deploy FastAPI on Ubuntu with systemd
+
+These steps assume the repository is checked out at `/opt/bgroceries` and owned by an unprivileged deployment account. Substitute your paths, Linux user, and hostname in the examples.
+
+1. Install Python and create the project virtual environment.
+
+   ```bash
+   sudo apt update
+   sudo apt install python3 python3-venv ca-certificates nginx
+   cd /opt/bgroceries
+   python3 -m venv backend/.venv
+   backend/.venv/bin/python -m pip install -r requirements.txt
+   install -m 600 backend/.env.example backend/.env  # First installation only
+   ```
+
+2. Edit `/opt/bgroceries/backend/.env` on the server. Set `DATABASE_URL` to the direct Neon URL from the local example above. Generate a strong `JWT_SECRET` (keep the existing production secret if replacing a running backend). Set the following server options, using the browser's exact HTTPS origin for `CORS_ORIGINS`.
+
+   ```dotenv
+   HOST=127.0.0.1
+   PORT=4000
+   NODE_ENV=production
+   CORS_ORIGINS=https://kpi.example.com
+   LOCAL_DUE_REMINDERS=0
+   READ_REPLICA_ENABLED=false
+   ```
+
+3. Create `/etc/systemd/system/bgroceries-api.service`. Replace `deploy` with the account that owns the checkout and can read `backend/.env` and write `backend/uploads`.
+
+   ```ini
+   [Unit]
+   Description=Bgroceries FastAPI
+   Wants=network-online.target
+   After=network-online.target
+
+   [Service]
+   User=deploy
+   WorkingDirectory=/opt/bgroceries/backend
+   ExecStart=/opt/bgroceries/backend/.venv/bin/python /opt/bgroceries/backend/serve.py
+   Restart=on-failure
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now bgroceries-api
+   curl --fail http://127.0.0.1:4000/api/health
+   sudo journalctl -u bgroceries-api -n 50 --no-pager
+   ```
+
+4. For Cloudflare Tunnel or ngrok, continue with [Share the app through a tunnel](#share-the-app-through-a-tunnel). For an existing HTTPS reverse proxy, expose `/api/` and `/socket.io/` on the frontend's origin. The browser uses relative URLs and the refresh cookie requires HTTPS in production. If you serve the React build from Ubuntu, build it with `npm ci` and `npm run build -w frontend` using the Node version specified in `package.json`, and point Nginx to `frontend/dist`. Add these directives inside the HTTPS server block.
+
+   ```nginx
+   root /opt/bgroceries/frontend/dist;
+   client_max_body_size 11m;
+
+   location /api/ {
+       proxy_pass http://127.0.0.1:4000;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $remote_addr;
+       proxy_set_header X-Forwarded-Proto $scheme;
+   }
+
+   location /socket.io/ {
+       proxy_pass http://127.0.0.1:4000;
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection "upgrade";
+       proxy_read_timeout 75s;
+   }
+
+   location / {
+       try_files $uri $uri/ /index.html;
+   }
+   ```
+
+   Check the proxy with `sudo nginx -t`, reload it with `sudo systemctl reload nginx`, and open `https://kpi.example.com/api/health`. After editing the environment file, run `sudo systemctl restart bgroceries-api`.
+
+### Share the app through a tunnel
+
+Complete steps 1–3 of the Ubuntu setup first. The tunnel handles public HTTPS and points to Nginx at `127.0.0.1:8080`. Nginx serves React and forwards API and WebSocket traffic to FastAPI at `127.0.0.1:4000`. Keep both listeners on loopback and share the tunnel's HTTPS URL.
+
+From `/opt/bgroceries`, use the Node version in `package.json` to build the frontend and enable the loopback Nginx site.
+
+```bash
+npm ci
+npm run build -w frontend
+sudo install -m 644 ops/ubuntu/nginx-tunnel.conf /etc/nginx/sites-available/bgroceries-tunnel
+sudo ln -s /etc/nginx/sites-available/bgroceries-tunnel /etc/nginx/sites-enabled/bgroceries-tunnel
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+curl -fsS http://127.0.0.1:8080/ -o /dev/null
+curl -fsS http://127.0.0.1:8080/api/health
+```
+
+In `backend/.env`, set `CORS_ORIGINS` to the exact HTTPS hostname from the provider you use, then run `sudo systemctl restart bgroceries-api`. If you deliberately run both providers, use distinct DNS names and comma-separate the allowed origins, for example `CORS_ORIGINS=https://kpi.example.com,https://kpi-ngrok.example.com`.
+
+#### Cloudflare Tunnel with your domain
+
+1. Add the domain to Cloudflare DNS and [install cloudflared on Ubuntu](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/create-local-tunnel/). Run `cloudflared tunnel login`, authorize the DNS zone in the browser, then run `cloudflared tunnel create bgroceries`.
+2. Install the config template, substituting the tunnel UUID from the create command and your public hostname. Copy the generated JSON credential to the exact path in the config.
+
+   ```bash
+   tunnel_id='REPLACE_WITH_TUNNEL_UUID'
+   sudo install -d -m 700 /etc/cloudflared
+   sudo install -m 600 ops/ubuntu/cloudflared.example.yml /etc/cloudflared/config.yml
+   sudo install -m 600 "$HOME/.cloudflared/${tunnel_id}.json" "/etc/cloudflared/${tunnel_id}.json"
+   sudoedit /etc/cloudflared/config.yml
+   ```
+
+3. Create the DNS route with your hostname, validate the ingress rules, and install the service. [Cloudflare Linux service reference](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/as-a-service/linux/)
+
+   ```bash
+   cloudflared tunnel route dns bgroceries kpi.example.com
+   sudo cloudflared tunnel --config /etc/cloudflared/config.yml ingress validate
+   sudo cloudflared --config /etc/cloudflared/config.yml service install
+   sudo systemctl enable --now cloudflared
+   curl -fsS https://kpi.example.com/api/health
+   ```
+
+#### ngrok with an assigned or custom domain
+
+1. [Install the ngrok agent for Linux](https://ngrok.com/download/linux). Use the assigned HTTPS domain shown in your ngrok dashboard, or add your own subdomain if your plan supports custom domains. For a custom domain, create the CNAME record ngrok supplies and wait for ngrok to issue its TLS certificate. [ngrok custom domain setup](https://ngrok.com/docs/gateway/domains/custom-domains)
+2. Install the config template and edit the deployed copy. Replace `REPLACE_WITH_NGROK_AUTHTOKEN` with the token from your dashboard and replace the endpoint URL with your actual HTTPS URL.
+
+   ```bash
+   sudo install -d -m 700 /etc/ngrok
+   sudo install -m 600 ops/ubuntu/ngrok.example.yml /etc/ngrok/ngrok.yml
+   sudoedit /etc/ngrok/ngrok.yml
+   sudo ngrok config check --config /etc/ngrok/ngrok.yml
+   sudo ngrok service install --config /etc/ngrok/ngrok.yml
+   sudo ngrok service start
+   curl -fsS https://kpi-ngrok.example.com/api/health
+   ```
+
+Open the selected HTTPS URL in a browser, sign in with an existing account, and reload to verify session refresh. For a `502`, check the three hops in order with `curl -fsS http://127.0.0.1:4000/api/health`, `curl -fsS http://127.0.0.1:8080/api/health`, and the public health URL. If sign-in returns `403 Origin is not allowed`, check that `CORS_ORIGINS` matches the browser URL's scheme and hostname.
 
 ### Docker Compose
 
@@ -89,13 +240,12 @@ This setup starts with fresh application records. Previous accounts, tasks, and 
 3. Verify the connection and start the stack.
 
    ```powershell
-   docker compose -f compose.yaml -f compose.neon.yaml run --build --rm --no-deps migrate node scripts/check-neon.mjs
    docker compose -f compose.yaml -f compose.neon.yaml up -d --build
    ```
 
-   The migration container checks the Neon connection, applies Prisma migrations, and seeds the initial administrator and Operations department. Sign in using `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`.
+   The migration container checks the Neon connection, applies SQL migrations, and seeds the initial administrator and Operations department. Sign in using `SEED_EMAIL` and `SEED_PASSWORD` from the root `.env`.
 
-This setup starts with a new application schema in Neon. Existing Supabase data stays in Supabase. To point the app back there, start the stack with `compose.supabase.yaml` in place of `compose.neon.yaml`. The Neon override uses managed database backups and keeps attachments in the existing Docker volume.
+The Neon override uses the branch and schema in `NEON_DATABASE_URL`. Attachment files stored on disk stay in the existing Docker uploads volume.
 
 ## Frontend and backend
 
@@ -108,13 +258,13 @@ The API reads only the fields needed for dashboard KPIs, runs independent dashbo
 On 26 November 2026, three uncached production-build browser runs at 400 kB/s, 80 ms latency, and 4x CPU slowdown showed median sign-in readiness improving from **3.74 s to 2.14 s**. Initial JavaScript decreased from **1.09 MB to 0.42 MB** (uncompressed resource sizes); the login background decreased from **2.65 MB to 0.28 MB**. These are controlled local measurements, not a guarantee of hosted network or database response times. Rebuild and redeploy to apply these changes to a hosted installation.
 
 - React.js, TypeScript, Vite, Tailwind CSS, a shadcn-style Radix/CVA Button, Lucide icons, TanStack Query, Zustand, React Hook Form + Zod, Recharts, i18next and Axios.
-- Node.js 26 Active LTS, Express 5, TypeScript, Prisma 7 with the PostgreSQL driver adapter, PostgreSQL 18, BullMQ and Redis 8.
+- Python 3.11+, FastAPI, Psycopg, PostgreSQL 18, the Python BullMQ worker and Redis 8.
 - Argon2id password hashes, 5-minute session-bound JWT access tokens, an 8-hour absolute session limit, hashed refresh tokens, atomic rotation and family revocation on reuse. Each authenticated request checks the live session and credential version; logout revokes access immediately. Access tokens stay in browser memory; refresh tokens use an HttpOnly, SameSite=Strict cookie and Secure in production.
 - Role checks and database query scopes are enforced by the API. Sensitive actions use transactions with audit entries. Files are size-limited PDF/PNG/JPEG uploads, checked against magic bytes, stored under generated names and downloaded through authenticated, scoped endpoints.
 - Helmet, explicit CORS allowlist, request validation, bounded pagination and rate limiting, centralized errors, Pino logs with credential redaction, Swagger/OpenAPI and authenticated Socket.IO rooms.
 - PDF exports embed Noto Sans Khmer; Excel and CSV also preserve Khmer text. Reports are limited to 10,000 permitted records per download. CSV values that could trigger spreadsheet formulas are escaped.
 
-Feature controllers live in `backend/src/modules/`; shared services, repositories, routes, validation, middleware and configuration have separate directories. Prisma migrations and an idempotent seed are in `backend/prisma/`. The API and background worker are separate processes. Nginx serves the compiled frontend and proxies `/api` and `/socket.io`.
+The FastAPI backend lives in `backend/src/`. The app and route registration are in `routes/api.py`, environment configuration is in `config/settings.py`, and database access is in `repositories/`. The Python migration and seed commands in `backend/manage.py` use the SQL migrations in `backend/prisma/migrations/`. The API and background worker are separate processes. Nginx serves the compiled frontend and proxies `/api` and `/socket.io`.
 
 ## How to use the system
 
@@ -253,9 +403,9 @@ docker compose --profile production up -d --build
 
 Caddy obtains and renews HTTPS certificates on ports 80/443 and proxies to Nginx. PostgreSQL, Redis and the API are reachable only on the Compose network; the development frontend port is bound to loopback. Back up `.env` through your secret-management process. The production HTTPS path requires a real domain and has not been verified against public DNS in this workspace.
 
-## Deploy the frontend and Express API on Vercel
+## Deploy the frontend and FastAPI backend on Vercel
 
-Import the GitHub repository into one Vercel project. Keep **Root Directory** at the repository root and use the install, build, and output settings from `vercel.json`. The root package declares the supported Node versions. Vercel serves the React frontend and the Express API at `/api` on the same HTTPS domain.
+Import the GitHub repository into one Vercel project. Keep **Root Directory** at the repository root and use the install, build, and output settings from `vercel.json`. The root package declares the supported Node versions. Vercel serves the React frontend and the FastAPI backend at `/api` on the same HTTPS domain.
 
 Use the company's Vercel team for this internal app. Vercel Hobby is for personal, non-commercial use and does not support importing Git organization repositories. See [Vercel plan limits](https://vercel.com/docs/limits) and the [Hobby plan terms](https://vercel.com/docs/plans/hobby).
 
@@ -270,7 +420,7 @@ Add these variables in **Vercel → Settings → Environment Variables** for **P
 | `CRON_SECRET`   | An independent random server-only value of at least 16 characters                                                                                |
 | `CORS_ORIGINS`  | Add your exact HTTPS custom domain if you use one. Vercel's generated production and deployment URLs are read from system environment variables. |
 
-Keep **Automatically expose System Environment Variables** enabled. Remove any old `VITE_BACKEND_ORIGIN` project setting from the earlier split deployment. Use separate database credentials for any preview environment and apply migrations to that database before testing the API there. Production Git pushes build both workspaces, apply pending Prisma migrations, seed the initial administrator, and deploy the app. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
+Keep **Automatically expose System Environment Variables** enabled. Remove any old `VITE_BACKEND_ORIGIN` project setting from the earlier split deployment. Use separate database credentials for any preview environment and apply migrations to that database before testing the API there. Production Git pushes build both workspaces, apply pending SQL migrations, seed the initial administrator, and deploy the app. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
 
 If sign-in returns **403: Origin is not allowed**, set `CORS_ORIGINS` in Vercel's **Production** environment to your exact site origin, without a path, then redeploy. For this installation use `https://frontend-gamma-one-56.vercel.app` (no trailing slash). Separate additional trusted origins with commas. Do not use `*` or allow every `vercel.app` site. The Vercel API handler also accepts HTTPS requests whose browser Origin exactly matches that request's Host, so production aliases, custom domains, and preview URLs work without depending on a single generated URL. Forwarded-host headers do not grant access; external origins still require explicit configuration. Both CORS and write-request validation use the same policy.
 
@@ -296,9 +446,9 @@ For a recovery rehearsal, restore attachments to a separate fresh Docker volume 
 
 ## Verification boundaries
 
-Automated tests exercise actual PostgreSQL records. Builds target TypeScript and Vite; Docker runs Node 26. Live SMTP delivery and public-domain HTTPS require deployment-specific configuration. The business rules in the user guide describe the current implementation. No external integration or business KPI source beyond task records was supplied.
+Automated tests exercise actual PostgreSQL records. The backend Docker image runs Python 3.13. The frontend build uses TypeScript and Vite. Live SMTP delivery and public-domain HTTPS require deployment-specific configuration. The business rules in the user guide describe the current implementation. No external integration or business KPI source beyond task records was supplied.
 
-For the running Docker stack, `npm run test:docker` creates a separate `bgroceries_test` database, applies migrations, and runs the same full suite inside the Node 26 API container.
+For the running Docker stack, `npm run test:docker` creates a separate `bgroceries_test` database, applies migrations, and runs the same full suite inside the Python API container.
 
 ## Previous verification (21 November 2026)
 

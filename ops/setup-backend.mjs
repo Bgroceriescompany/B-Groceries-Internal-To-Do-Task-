@@ -67,10 +67,26 @@ if (
   process.exit(1);
 }
 
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-for (const script of ["generate", "migrate", "seed"]) {
-  run(npm, ["run", script], backend);
+const windows = process.platform === "win32";
+const python = path.join(
+  backend,
+  ".venv",
+  windows ? "Scripts/python.exe" : "bin/python",
+);
+if (!existsSync(python)) {
+  const interpreter = process.env.PYTHON || (windows ? "py" : "python3");
+  const args = windows && interpreter === "py" ? ["-3"] : [];
+  run(interpreter, [...args, "-m", "venv", ".venv"], backend);
 }
+run(python, [
+  "-m",
+  "pip",
+  "install",
+  "-r",
+  path.join(root, "requirements.txt"),
+]);
+
+run(python, ["manage.py", "setup"], backend);
 console.log(
   "Backend database ready. Run npm run dev:backend, then npm run dev:frontend in another terminal. Sign in using SEED_EMAIL and SEED_PASSWORD from backend/.env (or your existing account).",
 );

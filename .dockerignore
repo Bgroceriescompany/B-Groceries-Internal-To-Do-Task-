@@ -12,3 +12,7 @@ ops/certs
 **/uploads
 tmp
 output
+
+**/.venv/
+**/__pycache__/
+service_runtime/

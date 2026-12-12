@@ -13,10 +13,10 @@
     "dev:worker": "npm run worker -w backend",
     "setup:backend": "node ops/setup-backend.mjs",
     "setup:local": "node ops/setup-backend.mjs --local",
-    "test:integration": "node ops/test-integration.mjs",
+    "test:integration": "node ops/python-backend.mjs manage.py integration",
     "dev:frontend": "npm run dev -w frontend",
-    "format": "prettier --write backend/src backend/prisma frontend/src frontend/vite.config.ts ops/*.mjs",
-    "test:docker": "node ops/test-docker.mjs"
+    "format": "prettier --write frontend/src frontend/vite.config.ts ops/*.mjs",
+    "test:docker": "docker compose exec -T api python manage.py integration --create-test-db"
   },
   "overrides": {
     "uuid": "$uuid",
@@ -28,6 +28,8 @@
   "devDependencies": {
     "uuid": "11.1.1",
     "prettier": "^3.6.2",
-    "effect": "3.22.5"
+    "effect": "3.22.5",
+    "dotenv": "^16.6.1",
+    "pg": "^8.16.3"
   }
 }

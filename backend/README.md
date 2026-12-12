@@ -1,11 +1,29 @@
 # B’GROCERIES backend
 
-Express 5 and TypeScript API for the KPI tracking frontend, using PostgreSQL and Prisma. It includes sign-in and refresh sessions, role and department access rules, team members, task assignment and approvals, attachments, dashboards, KPI calculations, notifications, audit records, and PDF/Excel/CSV reports.
+The API, PostgreSQL access, Socket.IO handlers, report generators and maintenance worker run in Python. The service uses FastAPI, Psycopg, Argon2 and BullMQ’s Python client. Run one Uvicorn worker per instance so socket rooms and login limits share the same process.
+
+### Run with Python
+
+From the repository root, create a virtual environment with Python 3.11+ and install the dependencies. Configure `backend/.env` using `backend/.env.example`. For an existing database the migration runner reads the existing migration history.
+
+```powershell
+py -3 -m venv backend/.venv
+backend/.venv/Scripts/python -m pip install -r requirements.txt
+backend/.venv/Scripts/python backend/manage.py setup
+backend/.venv/Scripts/python backend/serve.py
+```
+
+Use `backend/.venv/bin/python` on Linux/macOS. Start the scheduled worker with the same interpreter and `backend/manage.py worker`. The npm shortcuts below support the combined frontend and backend development workflow.
 
 Run the commands below from the **repository root**, one directory above this file.
 
+## Cloud Tunnal 
+use this command for link and config it with Cloudflare 
+cloudflared tunnel --url http://127.0.0.1:4000 --no-autoupdate --protocol http2
+
 ## Requirements
 
+- Python **3.11 or newer**. Setup creates `backend/.venv` and installs the API dependencies. Set `PYTHON` to select a specific interpreter.
 - Node.js **24.x or 26.x**, matching the root package's supported versions, and npm.
 - PostgreSQL. The Windows helper expects PostgreSQL **18** in `C:/Program Files/PostgreSQL/18/bin`; set `PG_BIN` if installed elsewhere.
 - Redis for the separate scheduled-maintenance worker. The REST API and sign-in can run without the worker; recurring tasks, scheduled reminders, and queued email require it.
@@ -18,7 +36,7 @@ npm run setup:local
 npm run dev:backend
 ```
 
-`setup:local` starts an isolated PostgreSQL cluster in `.local/postgres` on `127.0.0.1:55432`, creates `bgroceries` and `bgroceries_test` databases, and creates `backend/.env` with random secrets if it is missing. It then generates Prisma Client, applies the checked-in migrations, and seeds an Operations department and administrator. Existing environment files, records, and administrator passwords are preserved.
+`setup:local` starts an isolated PostgreSQL cluster in `.local/postgres` on `127.0.0.1:55432`, creates `bgroceries` and `bgroceries_test` databases, and creates `backend/.env` with random secrets if it is missing. It then installs Python dependencies, applies the checked-in migrations, and seeds an Operations department and administrator. Existing environment files, records, and administrator passwords are preserved.
 
 For a different PostgreSQL installation path, set this before setup:
 
@@ -59,7 +77,7 @@ npm run setup:backend
 npm run dev:backend
 ```
 
-Setup runs `generate`, `migrate`, and `seed` in that order and stops if any step fails. Migrations affect the database selected by `DATABASE_URL`. Existing shell environment variables take precedence over `backend/.env`. The root `.env` is used by Docker Compose; local npm commands use **backend/.env**.
+Setup installs Python dependencies, applies SQL migrations and seeds the administrator and stops if any step fails. Migrations affect the database selected by `DATABASE_URL`. Existing shell environment variables take precedence over `backend/.env`. The root `.env` is used by Docker Compose; local npm commands use **backend/.env**.
 
 ## Configuration
 
@@ -134,7 +152,7 @@ npm run build -w backend
 npm run start -w backend
 ```
 
-The build and development commands generate Prisma Client automatically. Stop the development API before starting the compiled API on the same port. Run `npm run build` to build both backend and frontend.
+The backend build checks Python compilation. Stop the development API before starting a second API on the same port. Run `npm run build` to build both backend and frontend.
 
 ```powershell
 npm test
@@ -158,7 +176,7 @@ Use your custom `PG_BIN` path if applicable. Restart later with `npm run setup:l
 | Symptom | What to check |
 | --- | --- |
 | Missing `DATABASE_URL` or invalid JWT configuration | Configure `backend/.env`; local commands do not load the root Docker `.env`. |
-| Prisma Client exports missing | Run `npm run generate -w backend`. Startup and builds now do this automatically. |
+| Python package missing | Install `requirements.txt` with the interpreter that starts the API. |
 | Database connection refused / health returns 503 | Start PostgreSQL, verify the URL and credentials, then run setup. |
 | Missing database tables | Run `npm run setup:backend` against the intended development database. |
 | `EADDRINUSE` on port 4000 | Stop the other API process, or change `PORT` and the frontend proxy together. |

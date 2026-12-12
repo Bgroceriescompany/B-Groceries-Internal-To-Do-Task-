@@ -9,7 +9,7 @@ services:
     volumes:
       - ./ops/certs:/run/bgroceries-certs:ro
     depends_on: !reset {}
-    command: [sh, -c, 'node scripts/check-supabase.mjs && npm run migrate && npm run seed']
+    command: [python, manage.py, setup, --provider, supabase]
   api:
     environment:
       DATABASE_URL: ${SUPABASE_DATABASE_URL:?Set SUPABASE_DATABASE_URL in the root .env}
